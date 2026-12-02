@@ -559,5 +559,3 @@ function toggleSidebar() {
 
 // Initialize
 loadVenues();
-//Initialize site for pre-selected city:
-toggleCity(SITE_CONFIG.city);
