@@ -147,6 +147,9 @@ async function loadVenues(attempt = 0) {
     if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
     venues = await resp.json();
     renderFilters();
+    // On a city site, start with only that city ticked. This has to come after
+    // renderFilters(): toggleCity() works on the checkboxes it builds.
+    toggleCity(SITE_CONFIG.city);
   } catch (err) {
     console.error("Failed to load venues:", err);
     if (attempt < 2) {
