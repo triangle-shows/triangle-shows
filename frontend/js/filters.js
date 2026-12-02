@@ -461,7 +461,7 @@ function _applyAllFiltersNow() {
 //   • Only that city → click city  → restore all venues.
 //   • Mixed state    → click city  → enable all venues in that city.
 function toggleCity(city) {
-  if(!city) return;
+  if (!city) return; // main site has no home city to pre-select
   const allCheckboxes = [
     ...document.querySelectorAll(".venue-checkbox input[type=checkbox]"),
   ];
