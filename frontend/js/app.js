@@ -13,10 +13,18 @@ const KOFI_PITCHES = [
 ];
 
 document.addEventListener("DOMContentLoaded", function () {
-  // Restore saved palette
+  // Offer seasonal swatches only in their month.
+  document.querySelectorAll(".palette-btn").forEach((btn) => {
+    btn.hidden = !isPaletteInSeason(btn.dataset.palette);
+  });
+
+  // Restore saved palette; failing that, the seasonal default if there is one.
   const savedPalette = localStorage.getItem("triangle-shows-palette");
-  if (savedPalette && PALETTES[savedPalette]) {
+  const seasonal = seasonalDefaultPalette();
+  if (savedPalette && PALETTES[savedPalette] && isPaletteInSeason(savedPalette)) {
     applyPalette(savedPalette);
+  } else if (seasonal) {
+    applyPalette(seasonal, { persist: false });
   }
 
   // Restore saved mode, or detect OS preference
@@ -475,6 +483,10 @@ document.addEventListener("DOMContentLoaded", function () {
           venue_name: p.venue_name || "",
           venue_city: p.venue_city || "",
           ticket_url: p.ticket_url || "",
+          // Stored so the lineup poster can colour a show by its venue even when
+          // that date is outside the fetched window. Favourites saved before this
+          // was added have no such key, which js/lineup.js recovers from elsewhere.
+          venue_color: p.venue_color || "",
         });
       } else {
         // For grouped venues (e.g. DPAC), hide all same-day events so a

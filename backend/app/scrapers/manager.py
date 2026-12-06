@@ -353,12 +353,21 @@ class ScrapeManager:
         elif venue.scraper_type == "eventon":
             from app.scrapers.eventon import EventONScraper
             return EventONScraper(venue.slug, venue.scraper_config)
+        elif venue.scraper_type == "arkon_bar_manager":
+            from app.scrapers.arkon_bar_manager import ArkonBarManagerScraper
+            return ArkonBarManagerScraper(venue.slug, venue.scraper_config)
         elif venue.scraper_type == "webflow_cms":
             from app.scrapers.webflow_cms import WebflowCMSScraper
             return WebflowCMSScraper(venue.slug, venue.scraper_config)
         elif venue.scraper_type == "tickpick_organizer":
             from app.scrapers.tickpick_organizer import TickPickOrganizerScraper
             return TickPickOrganizerScraper(venue.slug, venue.scraper_config)
+        elif venue.scraper_type == "instantseats":
+            from app.scrapers.instantseats import InstantSeatsScraper
+            return InstantSeatsScraper(venue.slug, venue.scraper_config)
+        elif venue.scraper_type == "duke_bedework":
+            from app.scrapers.duke_bedework import DukeBedeworkScraper
+            return DukeBedeworkScraper(venue.slug, venue.scraper_config)
         else:
             logger.warning(f"Unknown scraper type: {venue.scraper_type}")
             return None

@@ -19,6 +19,7 @@ Triangle Shows aggregates live music listings from 21+ venues across the Triangl
 | Motorco Music Hall | Durham |
 | Rubies on Five Points | Durham |
 | Shadowbox Studio | Durham |
+| Sharp 9 Gallery | Durham |
 | Stancyks | Durham |
 | The Pinhook | Durham |
 | Cat's Cradle and Back Room | Chapel Hill-Carrboro |
@@ -44,6 +45,7 @@ Triangle Shows aggregates live music listings from 21+ venues across the Triangl
 - **Event details** — modal with doors/show time, price, description, and ticket link
 - **Favorites** — heart events and export them as a `.ics` file
 - **Hide shows** — hide events cluttering your view; restore them any time
+- **Show proposals** — trusted contributors can propose a show (at a listed venue or a new one) at `/new-shows-form`, behind Cloudflare Access; an admin reviews, corrects and approves it on `/admin` before it reaches the calendar
 - **Calendar subscription** — add `https://triangle-shows.net/feeds/events.ics` to Apple Calendar, Google Calendar, or Outlook for live updates
 - **Color palettes** — 5 themes (Amber, Phosphor, Midnight, Wisteria, Durham) with light/dark modes
 - **Durham site** — [durm-shows.net](https://durm-shows.net) shows only Durham venues with the Durham Bulls palette. `durm.triangle-shows.net` still works and serves the same thing
@@ -131,7 +133,7 @@ Testing scripts are in `tools/` for debugging scrapers and development. Fair war
 
 ## Scraper map
 
-Each venue is handled by one scraper type. Last updated 2026-06-29 — may drift as venues are added.
+Each venue is handled by one scraper type. Last updated 2026-09-21 — may drift as venues are added.
 
 | Scraper | Venues |
 |---|---|
@@ -142,10 +144,12 @@ Each venue is handled by one scraper type. Last updated 2026-06-29 — may drift
 | `tribe_events` | The Cave |
 | `venuepilot` | Haw River Ballroom, Rubies on Five Points, Stanczyks |
 | `squarespace` | Neptune's Parlour, Boom Club |
-| `mec` | Shadowbox Studio, Slim's |
+| `mec` | Shadowbox Studio |
+| `arkon_bar_manager` | Slim's |
 | `eventon` | Bowstring Brewyard Raleigh |
 | `tickpick_organizer` | Chapel of Bones |
 | `webflow_cms` | Pour House |
+| `instantseats` | Sharp 9 Gallery |
 
 The authoritative source is [`backend/app/seed.py`](backend/app/seed.py) — each venue dict has a `scraper_type` field.
 
@@ -186,7 +190,7 @@ See [ARCHITECTURE.md](docs/ARCHITECTURE.md) for how a request reaches the app an
 
 Upcoming features and ideas are tracked in [GitHub Issues](https://github.com/triangle-shows/triangle-shows/issues). Some things I'm currently thinking about:
 
-- Adding more venues (Sharp 9 Gallery, the Fruit, others)
+- Adding more venues (the Fruit, others)
 - Handling custom/one-off events and form submission
 - Performance improvements
 - Possibly pulling in events from Instagram accounts like Fuzzy Needle

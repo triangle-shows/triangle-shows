@@ -105,6 +105,23 @@ html[data-palette="durham"] {
   --today-bg:     rgba(191,106,40,0.06);
 }
 
+/* Halloween (October only -- see SEASONAL_PALETTES in config.js): pumpkin on a
+   purple-black, bone text, witchy-purple secondary text. --surface2 is kept darker than
+   durham's, the lightest dark tile the venue rule colours are tuned against. */
+html[data-palette="halloween"] {
+  --bg:           #0d0812;
+  --surface:      #160d1c;
+  --surface2:     #1e1226;
+  --border:       #34203f;
+  --text:         #f0e6d8;
+  --muted:        #9a78b0;
+  --dim:          #4a2c5a;
+  --accent:       #ff7a1a;
+  --accent-hover: #ffa04d;
+  --accent-bg:    rgba(255,122,26,0.12);
+  --today-bg:     rgba(255,122,26,0.06);
+}
+
 /* === Light mode palette overrides ===
    data-mode="light" triggers warm-paper versions of each accent family.
    Compound selectors [data-mode="light"][data-palette="..."] have higher
@@ -166,6 +183,22 @@ html[data-mode="light"][data-palette="wisteria"] {
   --today-bg:     rgba(136,40,168,0.06);
 }
 
+/* Halloween light: parchment, burnt orange, purple-black text. Accent is darker than the
+   dark-mode pumpkin to clear 4.5:1 as button text on parchment (5.46). */
+html[data-mode="light"][data-palette="halloween"] {
+  --bg:           #fbf3e6;
+  --surface:      #f5e6d0;
+  --surface2:     #eed8b8;
+  --border:       #d8bc94;
+  --text:         #1e0f24;
+  --muted:        #5e3878;
+  --dim:          #c0a080;
+  --accent:       #a84400;
+  --accent-hover: #8f3800;
+  --accent-bg:    rgba(168,68,0,0.10);
+  --today-bg:     rgba(168,68,0,0.06);
+}
+
 /* === Equalizer favorite color =============================================
    Order matters and the specificities are deliberate. The two single-attribute rules
    are both (0,1,1), so wisteria is written second to win in dark mode; the compound
@@ -188,6 +221,17 @@ html[data-palette="wisteria"] {
 html[data-mode="light"][data-palette="wisteria"] {
   --eq-fav:       #1f7fa8;
   --eq-fav-hover: #12617f;
+}
+
+/* Halloween: slime green for hearted shows. Off-palette like the pink it replaces, and
+   pink would muddy against the purple. Measured: bars 12.6:1 dark / 3.92:1 light on --bg. */
+html[data-palette="halloween"] {
+  --eq-fav:       #8fe36b;
+  --eq-fav-hover: #b2f08f;
+}
+html[data-mode="light"][data-palette="halloween"] {
+  --eq-fav:       #3d8a26;
+  --eq-fav-hover: #2f6e1c;
 }
 
 /* The "strong" favourite colour: same hue family as --eq-fav, taken darker.
@@ -213,6 +257,15 @@ html[data-palette="wisteria"] {
 html[data-mode="light"][data-palette="wisteria"] {
   --fav-strong:       #12617f;
   --fav-strong-hover: #0d4d66;
+}
+/* Halloween: button label 12.6 dark / 6.01 light; heart on tile 11.4 dark / 4.77 light. */
+html[data-palette="halloween"] {
+  --fav-strong:       #8fe36b;
+  --fav-strong-hover: #b2f08f;
+}
+html[data-mode="light"][data-palette="halloween"] {
+  --fav-strong:       #2a6a18;
+  --fav-strong-hover: #1f5212;
 }
 
 /* Durham Bulls light: warm desaturated brown bg, navy text */
@@ -1171,11 +1224,88 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
 
 .btn-favorites-only,
 .btn-download-shows,
+.btn-lineup-graphic,
 .btn-restore-hidden {
   display: inline-block;
   padding: 0.38rem 0.85rem;
+  /* The calendar's data face at the token size for buttons. Space Mono at ~10px bold
+     caps was the hardest text on the page to read. */
+  font-family: var(--font-data);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  /* Solid, not transparent: the bar floats over the calendar, and a see-through button
+     let event titles show through behind its label. */
+  background: var(--bg);
+  border: 1px solid var(--accent);
+  color: var(--accent);
+  cursor: pointer;
+  border-radius: 1px;
+  transition: background 0.15s, color 0.15s;
+}
+.btn-favorites-only:hover,
+.btn-download-shows:hover,
+.btn-lineup-graphic:hover,
+.btn-restore-hidden:hover {
+  background: var(--accent);
+  color: var(--bg);
+  opacity: 1;
+}
+/* Restore button: slightly subdued by default. Subdued by colour rather than opacity,
+   which would make the background see-through again. */
+.btn-restore-hidden { border-color: var(--border); color: var(--muted); }
+
+/* Poster button disabled state — it carries a "drawing..." label while the canvas is
+   rendered, and must not look pressable during that. */
+.btn-lineup-graphic:disabled { opacity: 0.4; cursor: progress; }
+.btn-lineup-graphic:disabled:hover { background: var(--bg); color: var(--accent); }
+
+/* === Lineup poster preview === */
+.lineup-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1200;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: blur(2px);
+}
+.lineup-panel {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.9rem;
+  max-height: 100%;
+}
+/* The poster is 1080x1350 regardless of screen; height drives the fit so the whole
+   poster is visible without scrolling, which is the point of a preview. */
+.lineup-poster {
+  max-height: calc(100vh - 8rem);
+  max-width: 100%;
+  height: auto;
+  width: auto;
+  border: 1px solid var(--border);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.5);
+}
+.lineup-hint {
+  margin: 0;
   font-family: 'Space Mono', monospace;
-  font-size: 0.62rem;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+.lineup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+}
+.lineup-btn {
+  padding: 0.45rem 1rem;
+  font-family: 'Space Mono', monospace;
+  font-size: 0.68rem;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -1185,17 +1315,10 @@ a:hover { color: var(--accent-hover); text-decoration: underline; }
   cursor: pointer;
   border-radius: 1px;
   transition: background 0.15s, color 0.15s;
-  opacity: 0.72;
 }
-.btn-favorites-only:hover,
-.btn-download-shows:hover,
-.btn-restore-hidden:hover {
-  background: var(--accent);
-  color: var(--bg);
-  opacity: 1;
-}
-/* Restore button: slightly subdued by default */
-.btn-restore-hidden { opacity: 0.55; }
+.lineup-btn:hover { background: var(--accent); color: var(--bg); }
+.lineup-btn-quiet { border-color: var(--border); color: var(--muted); }
+.lineup-btn-quiet:hover { background: var(--border); color: var(--text); }
 
 /* Favourites-only toggle.
    The other two buttons are actions — press and something happens. This one is a mode,

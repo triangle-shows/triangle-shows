@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 # scraper_config passes venue-specific options (URL, filters, account IDs) to that scraper.
 # color is the hex used by the FullCalendar frontend to distinguish venues by city.
 #
-# Scraper → venue mapping (as of 2026-06-29 — update when venues are added/changed):
+# Scraper → venue mapping (as of 2026-09-21 — update when venues are added/changed):
 #   ticketmaster      Koka Booth Amphitheatre, Red Hat Amphitheater, DPAC, The Ritz
 #   rhp_events        Lincoln Theatre, Cat's Cradle, Cat's Cradle Back Room, Local 506, The Pinhook
 #   motorco           Motorco Music Hall
@@ -30,10 +30,13 @@ logger = logging.getLogger(__name__)
 #   tribe_events      The Cave
 #   venuepilot        Haw River Ballroom, Rubies on Five Points, Stanczyks
 #   squarespace       Neptune's Parlour, Boom Club
-#   mec               Shadowbox Studio, Slim's
+#   mec               Shadowbox Studio
+#   arkon_bar_manager Slim's
 #   eventon           Bowstring Brewyard Raleigh
 #   tickpick_organizer Chapel of Bones
 #   webflow_cms       Pour House
+#   instantseats      Sharp 9 Gallery
+#   duke_bedework     Duke Arts
 VENUES = [
     # Phase 1: Ticketmaster venues
     {
@@ -286,7 +289,7 @@ VENUES = [
         "capacity": 200,
         "size_category": "small",
         "website": "https://slimsdivebar.com/",
-        "scraper_type": "mec",
+        "scraper_type": "arkon_bar_manager",
         "scraper_config": {"url": "https://slimsdivebar.com/music-and-events/"},
         "color": "#4a3a6a",  # deep plum (Raleigh)
     },
@@ -308,6 +311,62 @@ VENUES = [
         # Stanczyks' espresso (#5a3a20), the nearest warm tone and also a Durham venue,
         # so the two do not read alike when they land in the same week.
         "color": "#5f5a0b",  # citrine (Durham)
+    },
+    {
+        "name": "Sharp 9 Gallery",
+        "slug": "sharp-nine",
+        "city": "Durham",
+        # The venue publishes no capacity; 45 is the seated figure third-party
+        # directories carry. Nothing renders it today -- size_category is what the
+        # app uses, and "small" is not in doubt either way.
+        "capacity": 45,
+        "size_category": "small",
+        "website": "https://www.durhamjazzworkshop.org/",
+        "scraper_type": "instantseats",
+        # The venue page at /concerts.html is a full-page iframe of this widget and holds
+        # no event markup of its own, so the widget is the listing.
+        "scraper_config": {"url": "https://clickgobuynow.com/durham/"},
+        # Hue 119, in the wide yellow-to-green hole between Carolina Theatre's citrine
+        # (56) and Cat's Cradle's emerald (149) -- 63 degrees from the nearest Durham
+        # venue, so the two never read alike inside the city's sidebar group. 8.31:1
+        # against white, clearing frontend/js/design.js's lightness cap unclamped.
+        #
+        # Deliberately not at the midpoint of that hole. pick_venue_color drops a venue
+        # an admin creates at runtime into whatever gap is then widest, and
+        # test_venue_colors asserts it lands more than 30 degrees from everything
+        # seeded -- so a seeded colour taking the centre of the only big gap leaves the
+        # next promoter nowhere to go. Sitting off to one side keeps a 63-degree gap
+        # open above this venue. Check that test before moving this hue.
+        "color": "#115b10",  # deep green (Durham)
+    },
+    {
+        "name": "Duke Arts",
+        "slug": "duke-arts",
+        "city": "Durham",
+        "capacity": None,
+        "size_category": "medium",
+        "website": "https://arts.duke.edu/events/",
+        "scraper_type": "duke_bedework",
+        # One row for all of Duke Arts, deliberately. The feed spreads over eighteen
+        # rooms -- Duke Chapel, six spaces inside the Rubenstein Arts Center, Page
+        # Auditorium, the lawn at American Tobacco -- and each could have a row of its
+        # own, which is what the scraper's `location_uids` is for. What stops it today
+        # is the palette: 23 seeded venues leave one usable gap on the hue wheel, so
+        # every extra Duke row would either collide with an existing colour or consume
+        # the gap a future venue needs.
+        #
+        # `catch_all` with nothing excluded therefore takes the lot. Nothing is dropped,
+        # and the scraper logs the rooms it swept up with counts on every cycle, which is
+        # what will say when one has earned a row and a colour of its own.
+        "scraper_config": {"catch_all": True},
+        # Hue 309, in the 51-degree gap between Boom Club's violet (285) and Kings'
+        # magenta (335) -- 25 degrees from either, which is wider than much of the
+        # palette is from itself. Deliberately not the 63-degree yellow-green gap at
+        # hue 88: that is the only opening left that clears test_venue_colors' 30-degree
+        # rule for the *next* venue anyone adds, and spending it here would break that
+        # test for a colour this venue does not need. 8.80:1 against white, in line with
+        # the rest of the seeded palette.
+        "color": "#7e2570",  # plum (Durham)
     },
 ]
 
