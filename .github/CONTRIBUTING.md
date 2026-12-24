@@ -131,6 +131,51 @@ git log origin/prod..origin/main --oneline
 Rolling back is `git checkout <tag>` — which is most of the reason the tags are worth
 having.
 
+## Triage bot
+
+`.github/workflows/triage-bot.yml` lets the maintainer's triage bot act on an issue or pull
+request as the GitHub App **`triangle-triage`**, so the comment, close or label shows up as
+`triangle-triage[bot]` instead of as a person.
+
+It runs only when dispatched by hand (`workflow_dispatch`), and does one of three things:
+
+| `action` | Does | Needs |
+|----------|------|-------|
+| `comment` | Posts `body` as a comment | `body` |
+| `close` | Posts `body`, then closes. Issues close with `close_reason` (`not_planned`, the default, or `completed`); pull requests are closed unmerged, since they have no reason | `body` |
+| `label` | Adds each label in `labels` (comma-separated), then posts `body` if one was given | `labels` |
+
+`number` (the issue or PR number) is always required. Issues and PRs share a number space;
+the workflow works out which one it is.
+
+It cannot push code, merge, or approve. The default `GITHUB_TOKEN` is given no permissions;
+the work is done with a short-lived token minted from the app and scoped to this repository
+with Issues and Pull requests write access only.
+
+**Setup**, once:
+
+1. The `triangle-triage` app needs these repository permissions, and must be installed on
+   this repository:
+   - Issues: Read and write
+   - Pull requests: Read and write
+   - Metadata: Read-only (GitHub selects this automatically)
+2. Add two repository secrets under Settings → Secrets and variables → Actions:
+   - `TRIAGE_APP_ID`: the app's App ID (or its Client ID; either works)
+   - `TRIAGE_APP_PRIVATE_KEY`: a private key generated on the app's settings page, pasted
+     whole, including the `BEGIN`/`END` lines
+
+If either secret is missing, the run fails on its first step and says which to set.
+
+**Running it:**
+
+```bash
+gh workflow run triage-bot.yml -f action=comment -f number=123 -f body='Thanks, reproduced on main.'
+gh workflow run triage-bot.yml -f action=close -f number=123 -f close_reason=completed -f body='Fixed in #130.'
+gh workflow run triage-bot.yml -f action=label -f number=123 -f labels='bug,scraper'
+```
+
+Labels must already exist in the repository; an unknown label fails the run.
+
 ## Database & migrations
 
 **Git branches isolate code, not data.** There is a single shared Neon PostgreSQL database behind one secret (`triangle-shows-db-url`). A feature branch does *not* get its own database — Neon has a branching feature, but this repo doesn't wire it up automatically.
