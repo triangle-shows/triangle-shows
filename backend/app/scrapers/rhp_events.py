@@ -3,8 +3,9 @@ Scraper for venues using the RHP Events WordPress plugin (rhptickets.com).
 
 Role: One of several venue scrapers called by scrapers/manager.py during a scrape cycle,
 which is triggered every 6 hours via POST /api/scrape (scheduler or Cloud Scheduler).
-Covers Lincoln Theatre, Cat's Cradle, Cat's Cradle Back Room, Local 506, and The Pinhook
-— all of which share the same RHP Events plugin frontend but may be filtered by venue name.
+Covers Lincoln Theatre, Local 506 and the three Cat's Cradle rooms (main room, Back Room,
+107 Brewer Lane), all of which share the same RHP Events plugin frontend. The Cradle rooms
+share one listing page and are told apart by the venue label on each card.
 Requires: httpx, beautifulsoup4 (lxml parser), app.scrapers.base.
 """
 
@@ -30,8 +31,8 @@ _WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 
 class RHPEventsScraper(BaseScraper):
     """Scrape events from RHP Events WordPress plugin.
 
-    Used by: Lincoln Theatre, Cat's Cradle, Cat's Cradle Back Room,
-             Local 506, The Pinhook
+    Used by: Lincoln Theatre, Local 506, Cat's Cradle, Cat's Cradle Back Room,
+             Cat's Cradle – 107 Brewer Lane
     """
 
     async def scrape(self) -> list[ScrapedEvent]:
@@ -90,9 +91,15 @@ class RHPEventsScraper(BaseScraper):
         """Parse a single event wrapper element into a ScrapedEvent, or return None if it should be skipped."""
         try:
             # --- Venue filtering ---
-            # venue_filter_not excludes events at a specific sub-venue (e.g., Haw River Ballroom
-            # shares a listing page with Cat's Cradle but should not appear in Cat's Cradle results)
-            venue_filter_not = self.config.get("venue_filter_not")
+            # venue_filter keeps only cards whose venue label contains it. venue_filter_not
+            # drops cards whose label contains it, and takes a string or a list. Cat's
+            # Cradle's listing carries three of its own rooms (the main room, the Back
+            # Room and "Cat's Cradle Presents at 107 Brewer Lane") plus other venues'
+            # shows, and every Cradle label contains "Cat's Cradle". So the main room's
+            # row has to exclude its siblings by name; see the Cradle entries in seed.py.
+            venue_filter_not = self.config.get("venue_filter_not") or []
+            if isinstance(venue_filter_not, str):
+                venue_filter_not = [venue_filter_not]
             if venue_filter or venue_filter_not:
                 venue_el = wrapper.select_one(".rhpVenueContent, .eventVenue, .event-venue, .venue-name")
                 def _norm(s):
@@ -101,10 +108,10 @@ class RHPEventsScraper(BaseScraper):
                 if not venue_el:
                     # Can't identify venue — skip rather than risk cross-venue duplicates
                     return None
-                venue_text = venue_el.get_text(strip=True)
-                if venue_filter and venue_filter.lower() not in _norm(venue_text):
+                venue_text = _norm(venue_el.get_text(strip=True))
+                if venue_filter and _norm(venue_filter) not in venue_text:
                     return None
-                if venue_filter_not and venue_filter_not.lower() in _norm(venue_text):
+                if any(_norm(excluded) in venue_text for excluded in venue_filter_not):
                     return None
 
             # --- Event name / headliner ---
