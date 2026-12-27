@@ -388,15 +388,30 @@ function _checkEventVisible(ev, venueMap) {
 
 // ── Support acts ──────────────────────────────────────────────────────────
 
-// The support line as plain text, or "" when there is nothing to show. Some scrapers
-// store the connective along with the names ("w/ Gray Young, Delver", "with Bobby
-// Britt"), and the list view supplies its own "with", so a leading one is dropped here
-// rather than printed twice. Coerced first: the value is API JSON with no type check.
+// Venues whose support_artists field holds genres or blurbs as often as openers
+// ("Loud math rock", "open dj night come play or hang!", lesson times). Showing that
+// under the headliner reads as a lineup when it is not one, so for these venues the
+// support line is left out of the list view and the modal. Search still covers the
+// field. Keyed by venue slug; add a venue here if its scraper fills the field the same way.
+const SUPPORT_LINE_HIDDEN_SLUGS = new Set(["the-pinhook"]);
+
+// The support names as plain text, or "" when there is nothing to show. Some scrapers
+// store a connective along with the names ("w/ Gray Young, Delver", "with Bobby
+// Britt"); the line shows names only, so a leading one is dropped. Coerced first: the
+// value is API JSON with no type check.
 function supportActsText(raw) {
   return String(raw == null ? "" : raw)
     .trim()
-    .replace(/^(?:w\/\s*|with\s+)/i, "")
+    .replace(/^(?:w\/|with(?=\s|$))\s*/i, "")
     .trim();
+}
+
+// The support line for an event as plain text, or "" when it should not be shown.
+// Shared by the list view and the event modal so the two always agree. Callers escape
+// the result.
+function supportActsLine(props) {
+  if (!props || SUPPORT_LINE_HIDDEN_SLUGS.has(props.venue_slug)) return "";
+  return supportActsText(props.support_artists);
 }
 
 function _escHtml(s) {
@@ -408,8 +423,8 @@ function _escHtml(s) {
 // The names are scraped text going into innerHTML, so they are escaped here; "&" in
 // band names is common ("Cody Parks & The Dirty South").
 function supportActsHtml(props) {
-  const text = supportActsText(props && props.support_artists);
-  return text ? `<span class="ev-support">with ${_escHtml(text)}</span>` : "";
+  const line = supportActsLine(props);
+  return line ? `<span class="ev-support">${_escHtml(line)}</span>` : "";
 }
 
 // Venues where multiple same-day events should collapse to one chip.

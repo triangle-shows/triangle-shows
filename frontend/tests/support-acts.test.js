@@ -141,10 +141,14 @@ test("empty, missing and non-string values", () => {
 
 // ── supportActsHtml ──────────────────────────────────────────────────────────
 
-test("renders the line with its own 'with'", () => {
+test("renders the names alone, without a 'with'", () => {
   assert.equal(
     F.sandbox.supportActsHtml({ support_artists: "w/ Gray Young, Delver" }),
-    '<span class="ev-support">with Gray Young, Delver</span>'
+    '<span class="ev-support">Gray Young, Delver</span>'
+  );
+  assert.equal(
+    F.sandbox.supportActsHtml({ support_artists: "Olympic Blvd, Tucker Wyatt" }),
+    '<span class="ev-support">Olympic Blvd, Tucker Wyatt</span>'
   );
 });
 
@@ -154,7 +158,7 @@ test("escapes scraped text", () => {
   });
   assert.equal(
     html,
-    '<span class="ev-support">with Cody Parks &amp; The Dirty South ' +
+    '<span class="ev-support">Cody Parks &amp; The Dirty South ' +
       '&lt;img src=x onerror=alert(1)&gt; &quot;live&quot;</span>'
   );
   assert.ok(!html.includes("<img"));
@@ -164,8 +168,47 @@ test("renders nothing when there is no support act", () => {
   const h = F.sandbox.supportActsHtml;
   assert.equal(h({ support_artists: null }), "");
   assert.equal(h({ support_artists: "  " }), "");
+  assert.equal(h({ support_artists: "with " }), "");
   assert.equal(h({}), "");
   assert.equal(h(undefined), "");
+});
+
+// ── per-venue override ─────────────────────────────────────────────────────
+
+test("The Pinhook's support line is hidden", () => {
+  const line = F.sandbox.supportActsLine;
+  for (const value of ["Loud math rock", "w/ Femi The Femme / Gemynii", "Lucretia, Attack on Everest", null]) {
+    assert.equal(line({ venue_slug: "the-pinhook", support_artists: value }), "", String(value));
+    assert.equal(F.sandbox.supportActsHtml({ venue_slug: "the-pinhook", support_artists: value }), "");
+  }
+});
+
+test("every other venue shows its support names", () => {
+  const line = F.sandbox.supportActsLine;
+  assert.equal(line({ venue_slug: "stancyks", support_artists: "w/ Gray Young, Delver" }), "Gray Young, Delver");
+  assert.equal(line({ venue_slug: "haw-river-ballroom", support_artists: "with Bobby Britt" }), "Bobby Britt");
+  assert.equal(line({ support_artists: "Lloyd" }), "Lloyd");
+  assert.equal(line(undefined), "");
+});
+
+test("the override is a slug set that another venue can join", () => {
+  // A script-scope const, so it is read from inside the context.
+  const set = vm.runInContext("SUPPORT_LINE_HIDDEN_SLUGS", F.sandbox);
+  assert.equal(set.has("the-pinhook"), true);
+  assert.equal(set.has("stancyks"), false);
+  set.add("stancyks");
+  try {
+    assert.equal(F.sandbox.supportActsLine({ venue_slug: "stancyks", support_artists: "w/ Delver" }), "");
+  } finally {
+    set.delete("stancyks");
+  }
+});
+
+test("search still matches The Pinhook's support text", () => {
+  const ev = event("Maple Stave / Weird God / COGS", {
+    venue_slug: "the-pinhook", venue_name: "The Pinhook", support_artists: "Loud math rock",
+  });
+  assert.equal(F.visibleFor("math rock", ev), true);
 });
 
 // ── app.js eventContent ──────────────────────────────────────────────────────
@@ -210,7 +253,7 @@ function render(viewType, extendedProps) {
 test("list view shows the support line between title and venue", () => {
   const html = render("listUpcoming", { support_artists: "w/ Gray Young, Delver" });
   const title = html.indexOf('class="ev-title"');
-  const support = html.indexOf('<span class="ev-support">with Gray Young, Delver</span>');
+  const support = html.indexOf('<span class="ev-support">Gray Young, Delver</span>');
   const venue = html.indexOf('class="ev-venue"');
   assert.ok(title !== -1 && support !== -1 && venue !== -1, html);
   assert.ok(title < support && support < venue, "order is title, support, venue");
@@ -218,7 +261,7 @@ test("list view shows the support line between title and venue", () => {
 
 test("list view escapes the support line", () => {
   const html = render("listUpcoming", { support_artists: "<b>Delver</b> & friends" });
-  assert.ok(html.includes("with &lt;b&gt;Delver&lt;/b&gt; &amp; friends"), html);
+  assert.ok(html.includes('<span class="ev-support">&lt;b&gt;Delver&lt;/b&gt; &amp; friends</span>'), html);
   assert.ok(!html.includes("<b>"));
 });
 
@@ -226,6 +269,12 @@ test("list view without support acts has no empty support element", () => {
   for (const value of [null, undefined, "", "  "]) {
     assert.ok(!render("listUpcoming", { support_artists: value }).includes("ev-support"));
   }
+});
+
+test("list view leaves out The Pinhook's support line", () => {
+  const html = render("listUpcoming", { venue_slug: "the-pinhook", venue_name: "The Pinhook", support_artists: "Loud math rock" });
+  assert.ok(!html.includes("ev-support"));
+  assert.ok(!html.includes("math rock"));
 });
 
 test("month tiles are unchanged: no support line", () => {

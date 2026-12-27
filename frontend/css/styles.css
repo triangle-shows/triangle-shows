@@ -1479,7 +1479,7 @@ html[data-mode="light"] .modal-overlay {
 
 /* Support acts, list view only (app.js leaves them out of month tiles). Sits between
    the title and the venue, in the venue line's size and ink so the headliner stays the
-   one thing that reads first, and italic to match "with …" in the event modal. Wraps
+   one thing that reads first, and italic, as the support line is in the event modal. Wraps
    like the title: a long bill is the information someone searched for, so it is not
    cut off. */
 .ev-support {
