@@ -374,7 +374,9 @@ function _checkEventVisible(ev, venueMap) {
   // Search filter
   if (activeFilters.search) {
     const q = activeFilters.search.toLowerCase();
-    const haystack = [ev.title, props.name, props.artist, props.venue_name]
+    // support_artists carries the openers, so a search for an opening band finds the
+    // night they play even when only the headliner is in the title (#103).
+    const haystack = [ev.title, props.name, props.artist, props.support_artists, props.venue_name]
       .filter(Boolean)
       .join(" ")
       .toLowerCase();
@@ -382,6 +384,32 @@ function _checkEventVisible(ev, venueMap) {
   }
 
   return true;
+}
+
+// ── Support acts ──────────────────────────────────────────────────────────
+
+// The support line as plain text, or "" when there is nothing to show. Some scrapers
+// store the connective along with the names ("w/ Gray Young, Delver", "with Bobby
+// Britt"), and the list view supplies its own "with", so a leading one is dropped here
+// rather than printed twice. Coerced first: the value is API JSON with no type check.
+function supportActsText(raw) {
+  return String(raw == null ? "" : raw)
+    .trim()
+    .replace(/^(?:w\/\s*|with\s+)/i, "")
+    .trim();
+}
+
+function _escHtml(s) {
+  return String(s)
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+// Markup for the support line in a list-view row, or "" when the event has none.
+// The names are scraped text going into innerHTML, so they are escaped here; "&" in
+// band names is common ("Cody Parks & The Dirty South").
+function supportActsHtml(props) {
+  const text = supportActsText(props && props.support_artists);
+  return text ? `<span class="ev-support">with ${_escHtml(text)}</span>` : "";
 }
 
 // Venues where multiple same-day events should collapse to one chip.
