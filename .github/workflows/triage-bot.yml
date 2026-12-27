@@ -1,0 +1,186 @@
+name: Triage bot
+
+# Lets the maintainer's triage bot comment on, close, or label an issue or pull request as the
+# GitHub App `triangle-triage`, so those actions show up as `triangle-triage[bot]` rather than
+# as the maintainer's own account.
+#
+# Manual dispatch only. Nothing here reacts to repository events, so no outside contributor can
+# make it run.
+#
+# The default GITHUB_TOKEN gets no permissions at all. The work is done with a short-lived
+# installation token minted from the app's own credentials (secrets TRIAGE_APP_ID and
+# TRIAGE_APP_PRIVATE_KEY), scoped to this repository and to issues and pull requests only. It
+# cannot push code, merge, or approve. See "Triage bot" in .github/CONTRIBUTING.md.
+#
+# Every input reaches the shell through `env:`, never through `${{ inputs.* }}` inside `run:`.
+# Expressions are pasted into the script text before the shell sees it, so a comment body
+# containing `$(...)` or a stray quote would otherwise run as code.
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: What to do
+        type: choice
+        required: true
+        options:
+          - comment
+          - close
+          - label
+      number:
+        description: Issue or pull request number
+        type: string
+        required: true
+      body:
+        description: Comment text (required for comment and close; optional for label)
+        type: string
+        required: false
+      close_reason:
+        description: Reason, used only by close
+        type: choice
+        required: false
+        default: not_planned
+        options:
+          - not_planned
+          - completed
+      labels:
+        description: Comma-separated labels, used only by label
+        type: string
+        required: false
+
+permissions: {}
+
+concurrency:
+  group: triage-bot-${{ inputs.number }}
+  cancel-in-progress: false
+
+jobs:
+  triage:
+    name: "${{ inputs.action }} #${{ inputs.number }}"
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Check inputs and secrets
+        env:
+          ACTION: ${{ inputs.action }}
+          NUMBER: ${{ inputs.number }}
+          BODY: ${{ inputs.body }}
+          LABELS: ${{ inputs.labels }}
+          HAS_APP_ID: ${{ secrets.TRIAGE_APP_ID != '' }}
+          HAS_PRIVATE_KEY: ${{ secrets.TRIAGE_APP_PRIVATE_KEY != '' }}
+        run: |
+          set -euo pipefail
+          fail=0
+
+          if [ "$HAS_APP_ID" != "true" ] || [ "$HAS_PRIVATE_KEY" != "true" ]; then
+            echo "::error title=Missing secrets::Set the repository secrets TRIAGE_APP_ID (the triangle-triage app's App ID or Client ID) and TRIAGE_APP_PRIVATE_KEY (a private key generated on the app's settings page) under Settings > Secrets and variables > Actions. See \"Triage bot\" in .github/CONTRIBUTING.md."
+            fail=1
+          fi
+
+          if ! [[ "$NUMBER" =~ ^[1-9][0-9]*$ ]]; then
+            echo "::error title=Bad number::'number' must be a positive integer issue or pull request number."
+            fail=1
+          fi
+
+          case "$ACTION" in
+            comment|close)
+              if [ -z "${BODY//[[:space:]]/}" ]; then
+                echo "::error title=Missing body::'body' is required for $ACTION."
+                fail=1
+              fi
+              ;;
+            label)
+              if [ -z "${LABELS//[[:space:],]/}" ]; then
+                echo "::error title=Missing labels::'labels' is required for label (comma-separated)."
+                fail=1
+              fi
+              ;;
+            *)
+              echo "::error title=Bad action::Unknown action '$ACTION'."
+              fail=1
+              ;;
+          esac
+
+          exit "$fail"
+
+      - name: Mint app token
+        id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          # `client-id` accepts the numeric App ID as well as the Client ID; `app-id` is the
+          # deprecated spelling of the same input.
+          client-id: ${{ secrets.TRIAGE_APP_ID }}
+          private-key: ${{ secrets.TRIAGE_APP_PRIVATE_KEY }}
+          # This repository only, and only what the actions below need, even if the app's
+          # installation is later granted more.
+          repositories: ${{ github.event.repository.name }}
+          permission-issues: write
+          permission-pull-requests: write
+          permission-metadata: read
+
+      - name: Run ${{ inputs.action }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_REPO: ${{ github.repository }}
+          ACTION: ${{ inputs.action }}
+          NUMBER: ${{ inputs.number }}
+          BODY: ${{ inputs.body }}
+          LABELS: ${{ inputs.labels }}
+          CLOSE_REASON: ${{ inputs.close_reason }}
+          APP_SLUG: ${{ steps.app-token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+
+          # Issues and pull requests share one number space. `gh issue` commands do not accept
+          # a pull request number, so look up which this is and use the matching subcommand.
+          is_pr="$(gh api "repos/$GH_REPO/issues/$NUMBER" --jq '.pull_request != null')"
+          if [ "$is_pr" = true ]; then
+            kind="pr"
+          else
+            kind="issue"
+          fi
+          echo "Target: $kind #$NUMBER"
+
+          body_file="$RUNNER_TEMP/body.md"
+          printf '%s' "$BODY" > "$body_file"
+          has_body=false
+          if [ -n "${BODY//[[:space:]]/}" ]; then has_body=true; fi
+
+          case "$ACTION" in
+            comment)
+              gh "$kind" comment "$NUMBER" --body-file "$body_file"
+              ;;
+            close)
+              gh "$kind" comment "$NUMBER" --body-file "$body_file"
+              if [ "$kind" = issue ]; then
+                # `gh issue close --reason` spells it "not planned" with a space.
+                gh issue close "$NUMBER" --reason "${CLOSE_REASON//_/ }"
+              else
+                # Pull requests have no close reason; they are simply closed unmerged.
+                echo "Pull requests have no close reason; ignoring close_reason=$CLOSE_REASON."
+                gh pr close "$NUMBER"
+              fi
+              ;;
+            label)
+              # Split on commas, trim whitespace, drop empties.
+              label_args=()
+              IFS=',' read -ra parts <<< "$LABELS"
+              for raw in "${parts[@]}"; do
+                l="$(printf '%s' "$raw" | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//')"
+                [ -n "$l" ] && label_args+=(--add-label "$l")
+              done
+              gh "$kind" edit "$NUMBER" "${label_args[@]}"
+              if [ "$has_body" = true ]; then
+                gh "$kind" comment "$NUMBER" --body-file "$body_file"
+              fi
+              ;;
+          esac
+
+          {
+            echo "### Triage bot: \`$ACTION\` on #$NUMBER"
+            echo ""
+            echo "- target: $kind <https://github.com/$GH_REPO/issues/$NUMBER>"
+            if [ "$ACTION" = close ]; then echo "- close reason: $CLOSE_REASON"; fi
+            if [ "$ACTION" = label ]; then echo "- labels: $LABELS"; fi
+            echo "- acted as: \`${APP_SLUG}[bot]\`"
+          } >> "$GITHUB_STEP_SUMMARY"
