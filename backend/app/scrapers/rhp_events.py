@@ -22,6 +22,8 @@ from app.scrapers.base import BaseScraper, ScrapedEvent, BROWSER_HEADERS
 # --- Module-level setup ---
 logger = logging.getLogger(__name__)
 
+_WEEKDAYS = {"mon": 0, "tue": 1, "wed": 2, "thu": 3, "fri": 4, "sat": 5, "sun": 6}
+
 
 # --- Scraper class ---
 
@@ -251,11 +253,20 @@ class RHPEventsScraper(BaseScraper):
     # --- Date parsing helper ---
 
     @staticmethod
-    def _parse_date_text(text: str) -> Optional[date]:
-        """Parse date from various text formats."""
+    def _parse_date_text(text: str, today: Optional[date] = None) -> Optional[date]:
+        """Parse date from various text formats.
+
+        RHP listing cards usually give only a weekday, month and day ("Thu, Jan 07"), with
+        no year anywhere on the card or the event page. The year is inferred by
+        _infer_year; `today` exists so tests can pin the clock.
+        """
         text = text.strip()
-        # Clean common prefixes
-        text = re.sub(r'^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w*,?\s*', '', text).strip()
+        # Keep the weekday before cleaning it off: it is what pins the year below.
+        weekday = None
+        weekday_match = re.match(r'^(Mon|Tue|Wed|Thu|Fri|Sat|Sun)\w*,?\s*', text, re.I)
+        if weekday_match:
+            weekday = _WEEKDAYS[weekday_match.group(1).lower()]
+            text = text[weekday_match.end():].strip()
         # Try common formats
         formats = [
             "%B %d, %Y",      # January 15, 2025
@@ -271,11 +282,52 @@ class RHPEventsScraper(BaseScraper):
                 return datetime.strptime(text, fmt).date()
             except ValueError:
                 continue
-        # Try month+day only (no year) — assume current year
+        # Month+day only (no year). Parse against a leap year so "Feb 29" is accepted:
+        # strptime's default year, 1900, is not one.
         for fmt in ("%B %d", "%b %d"):
             try:
-                parsed = datetime.strptime(text, fmt)
-                return parsed.replace(year=datetime.now().year).date()
+                parsed = datetime.strptime(f"{text} 2000", f"{fmt} %Y")
             except ValueError:
                 continue
+            return RHPEventsScraper._infer_year(
+                parsed.month, parsed.day, weekday, today or date.today()
+            )
         return None
+
+    @staticmethod
+    def _infer_year(month: int, day: int, weekday: Optional[int], today: date) -> Optional[date]:
+        """Pick the year for a month and day the listing gave without one.
+
+        This used to assume the current year, which silently broke every December: a
+        January show listed on 27 December was stored eleven months in the past, so the
+        site showed no upcoming shows past New Year's Eve for any RHP venue.
+
+        The listing's weekday decides when it is present. A month and day falls on a
+        different weekday in each of any three consecutive years, so at most one candidate
+        can match. Last year is a candidate too, for a show from late December still
+        listed in the first days of January.
+
+        Without a usable weekday, take the earliest candidate no more than a week past,
+        the same rule the Carolina Theatre and InstantSeats scrapers use.
+        """
+        candidates = []
+        for year in (today.year - 1, today.year, today.year + 1):
+            try:
+                candidates.append(date(year, month, day))
+            except ValueError:
+                continue  # 29 February in a common year
+        if not candidates:
+            return None
+
+        if weekday is not None:
+            matching = [d for d in candidates if d.weekday() == weekday]
+            if matching:
+                return matching[0]
+            # The site changed shape or the listing is wrong. Fall through to the
+            # date-only rule rather than drop a real event over it.
+            logger.warning(f"[RHP] Weekday in listing matches no candidate year for {month}/{day}")
+
+        for candidate in candidates:
+            if (candidate - today).days >= -7:
+                return candidate
+        return candidates[-1]

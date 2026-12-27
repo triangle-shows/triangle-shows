@@ -14,19 +14,22 @@ involved.
 Run from the backend/ directory:  pytest tests/test_rhp_events.py
 """
 
+from datetime import date
+
 import pytest
 from bs4 import BeautifulSoup
 
+from app.scrapers import rhp_events
 from app.scrapers.rhp_events import RHPEventsScraper
 
 
-def _card(title: str, sub_header: str = "", extra: str = "") -> str:
+def _card(title: str, sub_header: str = "", extra: str = "", date_text: str = "Thu, Dec 03") -> str:
     """One `.eventWrapper` listing card, shaped like Cat's Cradle's live markup."""
     return f"""
     <div class="col-12 eventWrapper rhpSingleEvent py-4 px-0 rhp-event__single-event--list">
       <div class="rhp-event-thumb">
         <a class="url" href="https://catscradle.com/event/example/" title="{title}" rel="bookmark">
-          <div id="eventDate" class="mb-0 eventMonth singleEventDate text-uppercase">Thu, Dec 03</div>
+          <div id="eventDate" class="mb-0 eventMonth singleEventDate text-uppercase">{date_text}</div>
         </a>
       </div>
       <div class="col-12 px-0 eventTitleDiv">
@@ -91,3 +94,54 @@ def test_subheader_does_not_change_the_headliner():
     event = _parse(HARVEY_STREET)
     assert event.name == "Harvey Street"
     assert event.artist == "Harvey Street"
+
+
+# --- Year inference ---
+#
+# The listing cards carry no year: "Thu, Jan 07" is all there is. The parser used to
+# assume the current year, so on 27 Dec 2026 every January-May 2027 show on Cat's
+# Cradle, Lincoln Theatre and Local 506 was stored in January-May 2026, in the past,
+# and the site showed nothing for those venues after New Year's Eve.
+
+DEC_27_2026 = date(2026, 12, 27)
+
+
+@pytest.mark.parametrize(
+    "text, today, expected",
+    [
+        # Live Cat's Cradle cards seen on 27 Dec 2026.
+        ("Wed, Dec 30", DEC_27_2026, date(2026, 12, 30)),
+        ("Thu, Jan 07", DEC_27_2026, date(2027, 1, 7)),
+        ("Sat, Mar 27", DEC_27_2026, date(2027, 3, 27)),
+        ("Sat, May 29", DEC_27_2026, date(2027, 5, 29)),
+        # A late-December show still listed in the first days of January is last year's.
+        ("Thu, Dec 31", date(2027, 1, 2), date(2026, 12, 31)),
+        # No weekday: fall back to "no more than a week past".
+        ("Jan 07", DEC_27_2026, date(2027, 1, 7)),
+        ("Dec 22", DEC_27_2026, date(2026, 12, 22)),
+        # A weekday matching no candidate year degrades to the date-only rule.
+        ("Mon, Jan 07", DEC_27_2026, date(2027, 1, 7)),
+        # 29 February, which strptime rejects without a leap year to parse against.
+        ("Tue, Feb 29", date(2027, 12, 27), date(2028, 2, 29)),
+        # Full dates are taken as given.
+        ("Thu, Jan 7, 2027", DEC_27_2026, date(2027, 1, 7)),
+        ("January 15, 2025", DEC_27_2026, date(2025, 1, 15)),
+    ],
+)
+def test_parse_date_text_infers_year(text, today, expected):
+    assert RHPEventsScraper._parse_date_text(text, today=today) == expected
+
+
+def test_parse_event_dates_january_show_next_year(monkeypatch):
+    """End to end through _parse_event, with the clock pinned to 27 Dec 2026."""
+
+    class FrozenDate(date):
+        @classmethod
+        def today(cls):
+            return DEC_27_2026
+
+    monkeypatch.setattr(rhp_events, "date", FrozenDate)
+    # Juniper, Cat's Cradle Back Room, Thu 7 Jan 2027, as listed on 27 Dec 2026.
+    event = _parse(_card("Juniper", "Redkanoo, The Best of Friends", date_text="Thu, Jan 07"))
+    assert event is not None
+    assert event.date == date(2027, 1, 7)
