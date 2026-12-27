@@ -237,6 +237,33 @@ ADMIN_HTML = """<!doctype html>
   .vedit .who { color:#c8c6c3; }
   .vedit .snv.hidden { display:none; }
   #pendingJump { color:#8ab8e0; }
+  /* --- Multi-select (#135) --- */
+  /* The checkbox sits in a label that fills its cell, so the hit area is a comfortable
+     thumb-sized target on a phone rather than the 13px box itself. */
+  th.sel, td.sel { width:2.6rem; padding:0; text-align:center; vertical-align:middle; }
+  .selhit { display:flex; align-items:center; justify-content:center;
+            min-width:2.6rem; min-height:2.75rem; cursor:pointer; }
+  .selhit input { width:1.1rem; height:1.1rem; margin:0; cursor:pointer; accent-color:var(--accent); }
+  .selhit input:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+  .selhit input:disabled { cursor:default; opacity:0.4; }
+  tr.selrow > td { background:#15201a; }
+  /* Sticky to the bottom of the viewport, so the actions stay in reach however far down a
+     long list the last box was ticked — and in thumb reach on a phone. */
+  #bulkBar { position:sticky; bottom:0; z-index:3; display:flex; flex-wrap:wrap; gap:0.5rem;
+             align-items:center; margin-top:0.6rem; padding:0.6rem 0.8rem;
+             background:#17171a; border:1px solid var(--accent); border-radius:2px;
+             box-shadow:0 -6px 18px rgba(0,0,0,0.5); }
+  #bulkBar.hidden { display:none; }
+  #bulkBar .n { color:#e8e6e3; font-weight:700; }
+  #bulkBar .sp { flex:1; }
+  #bulkBar button { font-family:inherit; font-size:0.72rem; text-transform:uppercase;
+          letter-spacing:0.06em; min-height:2.4rem; padding:0.35rem 0.7rem; border-radius:2px;
+          border:1px solid #3a3a3e; background:transparent; color:#c8c6c3; cursor:pointer; }
+  #bulkBar button.go { border-color:var(--accent); color:var(--accent); font-weight:700; }
+  #bulkBar button:hover:not(:disabled) { border-color:var(--accent); color:var(--accent); }
+  #bulkBar button:disabled { opacity:0.5; cursor:default; }
+  .sr { position:absolute; width:1px; height:1px; overflow:hidden; clip:rect(0 0 0 0);
+        white-space:nowrap; }
 </style>
 </head><body>
   <header>
@@ -287,6 +314,19 @@ ADMIN_HTML = """<!doctype html>
       future instances that haven't been scraped yet</i>. The number on the button is how
       many events it currently affects. Use this for anything recurring: one rule beats
       twenty corrections.</p>
+
+      <h2>Marking several at once</h2>
+      <p>Tick the box at the start of each row, then use <b>mark live</b> or <b>mark
+      non-live</b> in the bar that appears at the bottom. It does exactly what pressing that
+      button on each row would: every selected event gets its own manual override and is
+      approved. It is <i>not</i> a series rule, so only the events you ticked change, and
+      future dates aren't covered.</p>
+      <p>The box on a collapsed series row selects every date of it in the list. The box in
+      the column header selects everything currently listed, collapsed dates included.
+      Shift-click a second box to select every row between it and the last one you clicked.
+      Changing the filter, search or toggles drops anything no longer listed from the
+      selection, so a bulk mark never reaches an event you can't see in the list.
+      Rows hidden as duplicates can't be selected.</p>
 
       <h2>Approving</h2>
       <p><b>approve</b> means "I checked this and the flag is right". It doesn't change the
@@ -350,9 +390,20 @@ ADMIN_HTML = """<!doctype html>
       way the person who sent it sees the outcome on the form page.</p>
     </div>
     <table id="queueTable">
-      <thead><tr><th>date</th><th>event</th><th>status</th><th>actions</th></tr></thead>
+      <thead><tr><th class="sel"><label class="selhit"><input type="checkbox" id="selAll"
+        onclick="toggleSelectAll()" aria-label="select every event listed"></label></th>
+        <th>date</th><th>event</th><th>status</th><th>actions</th></tr></thead>
       <tbody id="tbody"></tbody>
     </table>
+    <div id="bulkBar" class="hidden" role="region" aria-label="bulk actions">
+      <span class="n" id="bulkCount"></span>
+      <button class="go" id="bulkLive" onclick="bulkMark(true)">mark live</button>
+      <button class="go" id="bulkNonLive" onclick="bulkMark(false)">mark non-live</button>
+      <span class="sp"></span>
+      <button id="bulkAll" onclick="toggleSelectAll()">select all</button>
+      <button id="bulkClear" onclick="clearSelection()">clear</button>
+    </div>
+    <span id="selLive" class="sr" aria-live="polite"></span>
     <div id="dupes" class="hidden"></div>
     <div id="add" class="hidden">
       <p id="pendingJump" class="hint hidden"></p>
@@ -630,12 +681,14 @@ ADMIN_HTML = """<!doctype html>
     // Most events carry no description at all, so say so rather than opening an
     // empty panel that looks broken.
     if (!bits) bits = '<div class="dk">no description, genre, or link on this event</div>';
-    return '<tr class="detail"><td></td><td colspan="3">' + bits + '</td></tr>';
+    return '<tr class="detail"><td></td><td></td><td colspan="3">' + bits + '</td></tr>';
   }
 
   function eventRow(ev, cls) {
     const open = detailOpen.has(ev.id);
     return '<tr class="' + cls + ' erow' + (open ? ' eopen' : '') + '" onclick="toggleDetail(' + ev.id + ')">' +
+      selCell('e' + ev.id, isSelectable(ev) ? [ev.id] : [],
+              'select ' + (ev.artist || ev.name) + ', ' + ev.date) +
       '<td>' + ev.date + '</td>' +
       '<td>' + esc(ev.artist || ev.name) + '<div class="sub">' + esc(ev.venue_name || '') + '</div></td>' +
       '<td>' + badge(ev) + '</td>' +
@@ -647,7 +700,9 @@ ADMIN_HTML = """<!doctype html>
     const first = evs[0], last = evs[evs.length - 1];
     const open = expanded.has(GROUPS[i][0]);
     const dates = first.date === last.date ? first.date : first.date + ' - ' + last.date;
+    const ids = selectableIdsOf(evs);
     return '<tr class="grow" onclick="toggleGroup(' + i + ')">' +
+      selCell('g' + i, ids, 'select all ' + ids.length + ' listed dates of ' + first.name) +
       '<td><span class="caret">' + (open ? 'v' : '>') + '</span>' + dates + '</td>' +
       '<td>' + esc(first.name) + ' <span class="gcount">(' + evs.length + ' dates)</span>' +
         '<div class="sub">' + esc(first.venue_name || '') + '</div></td>' +
@@ -659,7 +714,8 @@ ADMIN_HTML = """<!doctype html>
 
   function renderGroups() {
     if (!GROUPS.length) {
-      $('#tbody').innerHTML = '<tr><td colspan="4" class="empty">no events</td></tr>';
+      $('#tbody').innerHTML = '<tr><td colspan="5" class="empty">no events</td></tr>';
+      syncSelection();
       return;
     }
     let html = '';
@@ -673,6 +729,7 @@ ADMIN_HTML = """<!doctype html>
       }
     });
     $('#tbody').innerHTML = html;
+    syncSelection();
   }
 
   function toggleGroup(i) {
@@ -681,8 +738,147 @@ ADMIN_HTML = """<!doctype html>
     renderGroups();
   }
 
+  // --- Multi-select (#135) ---
+  //
+  // `selected` holds event ids. It is pruned to SELECTABLE — the markable rows of the
+  // response on screen — every time the list renders, so it can never carry an event a
+  // filter has hidden. Checkboxes are updated in place by syncSelection() rather than by
+  // re-rendering the table, which would throw away keyboard focus on every tick.
+  const BULK_MAX = 1000;  // MAX_BULK_IDS in app/api/admin.py
+  const selected = new Set();
+  let SELECTABLE = new Set();
+  let selAnchor = null;  // data-key of the last box clicked, for shift-click ranges
+
+  // A row hidden as a duplicate offers no mark buttons (see actions()), so it offers no
+  // checkbox either: a bulk mark must not do what the single row refuses to offer.
+  function isSelectable(ev) { return !ev.duplicate_of_id; }
+
+  function selectableIdsOf(evs) { return evs.filter(isSelectable).map((ev) => ev.id); }
+
+  function pruneSelection(sel, allowed) {
+    Array.from(sel).forEach((id) => { if (!allowed.has(id)) sel.delete(id); });
+    return sel;
+  }
+
+  // Keys from `a` to `b` inclusive, in list order. Falls back to just `b` when the anchor
+  // is no longer on screen, so a stale anchor can never widen a range unexpectedly.
+  function rangeBetween(keys, a, b) {
+    const i = keys.indexOf(a), j = keys.indexOf(b);
+    if (i < 0 || j < 0) return [b];
+    return keys.slice(Math.min(i, j), Math.max(i, j) + 1);
+  }
+
+  function selCell(key, ids, label) {
+    if (!ids.length) return '<td class="sel"></td>';
+    const all = ids.every((id) => selected.has(id));
+    return '<td class="sel" onclick="event.stopPropagation()"><label class="selhit">' +
+      '<input type="checkbox" class="rowsel" data-key="' + key + '" data-ids="' + ids.join(',') + '"' +
+      (all ? ' checked' : '') + ' aria-label="' + esc(label) + '" onclick="selClick(event)">' +
+      '</label></td>';
+  }
+
+  function idsOf(box) { return box.dataset.ids.split(',').map(Number); }
+
+  function selClick(e) {
+    const box = e.target, on = box.checked;
+    let boxes = [box];
+    if (e.shiftKey && selAnchor) {
+      const all = Array.from(document.querySelectorAll('#tbody input.rowsel'));
+      const span = rangeBetween(all.map((b) => b.dataset.key), selAnchor, box.dataset.key);
+      boxes = all.filter((b) => span.indexOf(b.dataset.key) >= 0);
+    }
+    boxes.forEach((b) => idsOf(b).forEach((id) => {
+      if (on) selected.add(id); else selected.delete(id);
+    }));
+    selAnchor = box.dataset.key;
+    syncSelection();
+  }
+
+  function toggleSelectAll() {
+    if (SELECTABLE.size && selected.size === SELECTABLE.size) selected.clear();
+    else SELECTABLE.forEach((id) => selected.add(id));
+    syncSelection();
+  }
+
+  function clearSelection() {
+    selected.clear();
+    selAnchor = null;
+    syncSelection();
+  }
+
+  function syncSelection() {
+    document.querySelectorAll('#tbody input.rowsel').forEach((b) => {
+      const ids = idsOf(b), n = ids.filter((id) => selected.has(id)).length;
+      b.checked = n === ids.length;
+      b.indeterminate = n > 0 && n < ids.length;
+      b.closest('tr').classList.toggle('selrow', n > 0);
+    });
+    const n = selected.size, total = SELECTABLE.size;
+    const all = $('#selAll');
+    all.checked = total > 0 && n === total;
+    all.indeterminate = n > 0 && n < total;
+    all.disabled = total === 0;
+    $('#bulkBar').classList.toggle('hidden', n === 0 || state.view !== 'queue');
+    $('#bulkCount').textContent = n + ' selected';
+    $('#bulkAll').textContent = 'select all ' + total + ' listed';
+    $('#bulkAll').classList.toggle('hidden', n === total);
+    $('#selLive').textContent = n ? n + ' selected' : '';
+  }
+
+  function setBulkBusy(busy) {
+    ['#bulkLive', '#bulkNonLive', '#bulkAll', '#bulkClear'].forEach((id) => { $(id).disabled = busy; });
+  }
+
+  function bulkSummary(r, isLive) {
+    const n = r.updated.length, m = r.missing.length;
+    let msg = 'Marked ' + n + ' event' + (n === 1 ? '' : 's') + ' ' + (isLive ? 'live' : 'non-live') + '.';
+    if (m) msg += ' ' + m + ' no longer existed (deleted or removed by a scrape since the page loaded) and ' +
+                  (m === 1 ? 'was' : 'were') + ' skipped.';
+    return msg;
+  }
+
+  async function bulkMark(isLive) {
+    // Intersected again here rather than trusted: the selection is pruned on render, and
+    // this keeps that guarantee even if a future code path forgets to.
+    const ids = Array.from(selected).filter((id) => SELECTABLE.has(id));
+    if (!ids.length) return;
+    $('#err').textContent = '';
+    $('#ok').textContent = '';
+    if (ids.length > BULK_MAX) {
+      showError({ message: 'At most ' + BULK_MAX + ' events can be marked at once; ' + ids.length + ' are selected.' });
+      return;
+    }
+    const label = isLive ? 'live' : 'non-live';
+    if (!confirm('Mark ' + ids.length + ' event' + (ids.length === 1 ? '' : 's') + ' ' + label + '?\\n\\n' +
+                 'Same as pressing "mark ' + label + '" on each one: each gets a manual override ' +
+                 'that series rules and later scrapes will not change, and is approved. ' +
+                 'No series rule is created.')) return;
+    setBulkBusy(true);
+    try {
+      const r = await api('/admin/api/events/bulk-override',
+        { method: 'POST', body: JSON.stringify({ event_ids: ids, is_live_music: isLive }) });
+      selected.clear();
+      $('#ok').textContent = bulkSummary(r, isLive);
+    } catch (e) {
+      // Nothing was written (the server commits all found rows or none), so the selection
+      // is kept for a retry.
+      showError(e);
+      return;
+    } finally {
+      setBulkBusy(false);
+    }
+    reload();
+  }
+
   function render(evs, count, total, approvedHidden) {
     GROUPS = buildGroups(evs);
+    // The selection may only ever hold rows this response lists. Anything a new filter,
+    // search or toggle has dropped leaves the selection here, before it can be acted on.
+    SELECTABLE = new Set(selectableIdsOf(evs));
+    pruneSelection(selected, SELECTABLE);
+    // Group anchors are positional ('g3'), so one from the previous list could name a
+    // different series now.
+    selAnchor = null;
     const seriesCount = GROUPS.filter((g) => g[1].length > 1).length;
     const hidden = approvedHidden ? ' · ' + approvedHidden + ' approved hidden' : '';
     // Say when the view is partial. A series action reaches every matching event,
@@ -1338,6 +1534,7 @@ ADMIN_HTML = """<!doctype html>
     $('#dupeControls').classList.toggle('hidden', v !== 'duplicates');
     $('#dupes').classList.toggle('hidden', v !== 'duplicates');
     $('#add').classList.toggle('hidden', v !== 'add');
+    syncSelection();
     $('#err').textContent = '';
     $('#ok').textContent = '';
     reload();
