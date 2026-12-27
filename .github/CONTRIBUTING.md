@@ -134,8 +134,8 @@ having.
 ## Triage bot
 
 `.github/workflows/triage-bot.yml` lets the maintainer's triage bot act on an issue or pull
-request as the GitHub App **`triangle-triage-bot`**, so the comment, close or label shows up
-as `triangle-triage-bot[bot]` instead of as a person.
+request as the GitHub App **`triangle-triage`**, so the comment, close or label shows up as
+`triangle-triage[bot]` instead of as a person.
 
 It runs only when dispatched by hand (`workflow_dispatch`), and does one of three things:
 
@@ -154,7 +154,7 @@ with Issues and Pull requests write access only.
 
 **Setup**, once:
 
-1. The `triangle-triage-bot` app needs these repository permissions, and must be installed on
+1. The `triangle-triage` app needs these repository permissions, and must be installed on
    this repository:
    - Issues: Read and write
    - Pull requests: Read and write

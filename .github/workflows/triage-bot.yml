@@ -1,8 +1,8 @@
 name: Triage bot
 
 # Lets the maintainer's triage bot comment on, close, or label an issue or pull request as the
-# GitHub App `triangle-triage-bot`, so those actions show up as `triangle-triage-bot[bot]`
-# rather than as the maintainer's own account.
+# GitHub App `triangle-triage`, so those actions show up as `triangle-triage[bot]` rather than
+# as the maintainer's own account.
 #
 # Manual dispatch only. Nothing here reacts to repository events, so no outside contributor can
 # make it run.
@@ -73,7 +73,7 @@ jobs:
           fail=0
 
           if [ "$HAS_APP_ID" != "true" ] || [ "$HAS_PRIVATE_KEY" != "true" ]; then
-            echo "::error title=Missing secrets::Set the repository secrets TRIAGE_APP_ID (the triangle-triage-bot app's App ID or Client ID) and TRIAGE_APP_PRIVATE_KEY (a private key generated on the app's settings page) under Settings > Secrets and variables > Actions. See \"Triage bot\" in .github/CONTRIBUTING.md."
+            echo "::error title=Missing secrets::Set the repository secrets TRIAGE_APP_ID (the triangle-triage app's App ID or Client ID) and TRIAGE_APP_PRIVATE_KEY (a private key generated on the app's settings page) under Settings > Secrets and variables > Actions. See \"Triage bot\" in .github/CONTRIBUTING.md."
             fail=1
           fi
 
