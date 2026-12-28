@@ -302,3 +302,60 @@ class ShowSubmission(Base):
     )
 
     venue: Mapped[Optional["Venue"]] = relationship()
+
+
+class ApiKey(Base):
+    """A key the owner issued to a known partner for the queryable read API (#62).
+
+    There is no sign-up: keys are created by hand in /admin and handed over privately.
+    Only the SHA-256 of the key is stored. The key itself is shown once, at creation, and
+    cannot be recovered afterwards — a lost key is revoked and replaced, not looked up.
+    Plain SHA-256 rather than bcrypt is deliberate: bcrypt exists to slow down guessing a
+    low-entropy secret a person chose, and these are 32 random bytes nobody can guess.
+
+    `prefix` is the first few characters of the key, kept so the admin can tell two keys
+    apart and a partner can say which one they hold. It is far too short to be useful to
+    anyone who reads it.
+
+    Keys are never deleted, only revoked, so usage history and who-did-what survive. A
+    partner rotating keys simply has two rows for a while.
+    """
+    __tablename__ = "api_keys"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    partner_name: Mapped[str] = mapped_column(String(200))
+    contact: Mapped[Optional[str]] = mapped_column(String(320), nullable=True)
+    prefix: Mapped[str] = mapped_column(String(16), unique=True)
+    key_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    # Requests per UTC day, enforced exactly across instances by the usage upsert.
+    daily_limit: Mapped[int] = mapped_column(Integer, default=5000, server_default="5000")
+    # Requests per minute, counted in memory on each instance (see app.api_keys).
+    minute_limit: Mapped[int] = mapped_column(Integer, default=60, server_default="60")
+    note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
+    created_by: Mapped[Optional[str]] = mapped_column(String(320), nullable=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    revoked_by: Mapped[Optional[str]] = mapped_column(String(320), nullable=True)
+
+    __table_args__ = (
+        CheckConstraint("daily_limit > 0", name="ck_api_keys_daily_limit_positive"),
+        CheckConstraint("minute_limit > 0", name="ck_api_keys_minute_limit_positive"),
+    )
+
+
+class ApiKeyUsage(Base):
+    """Requests per key per UTC day. One row per (key, day), bumped by every request.
+
+    The same statement that counts a request also enforces the daily cap (see
+    app.api_keys.record_request), so the count and the limit cannot disagree, and
+    several Cloud Run instances share one exact figure without anything but Postgres.
+    Requests refused for being over a limit are not counted.
+    """
+    __tablename__ = "api_key_usage"
+
+    key_id: Mapped[int] = mapped_column(
+        ForeignKey("api_keys.id", ondelete="CASCADE"), primary_key=True
+    )
+    day: Mapped[date] = mapped_column(Date, primary_key=True)
+    requests: Mapped[int] = mapped_column(Integer, default=0, server_default="0")
+    last_seen_at: Mapped[datetime] = mapped_column(DateTime, default=datetime.utcnow)
