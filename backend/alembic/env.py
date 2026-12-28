@@ -67,6 +67,28 @@ target_metadata = Base.metadata
 MIGRATION_LOCK_KEY = 4021755
 
 
+# Rollback safety. The app's startup (app/main.py) sets SKIP_IF_DATABASE_AHEAD on the
+# config it passes in. When it is set and the database records a revision this code's
+# scripts do not contain, the database is ahead of the code: a newer release migrated it
+# and this older one is now running, because traffic was rolled back. Upgrading is then
+# impossible (Alembic cannot locate the revision and raises), and it is also unnecessary
+# as long as the newer migrations were additive. So this run does nothing and reports
+# the unknown revisions back under DATABASE_AHEAD, for the caller to log.
+#
+# Only that exact case is skipped. Every other failure still raises. The Alembic CLI
+# never sets the attribute, so `alembic upgrade head` or `alembic downgrade` from older
+# code still fails loudly, rather than quietly doing nothing.
+SKIP_IF_DATABASE_AHEAD = "skip_if_database_ahead"
+DATABASE_AHEAD = "database_ahead_of_code"
+
+
+def _revisions_unknown_to_this_code():
+    """The database's current revisions that none of this code's scripts define."""
+    known = {script.revision for script in context.script.walk_revisions()}
+    current = context.get_context().get_current_heads()
+    return [rev for rev in current if rev not in known]
+
+
 # --- Migration Runners ---
 
 def run_migrations_offline():
@@ -115,6 +137,13 @@ def run_migrations_online():
                 text("SELECT pg_advisory_xact_lock(:key)"),
                 {"key": MIGRATION_LOCK_KEY},
             )
+            if config.attributes.get(SKIP_IF_DATABASE_AHEAD):
+                unknown = _revisions_unknown_to_this_code()
+                if unknown:
+                    # Read inside the lock, so a newer container cannot move the
+                    # database between this check and the decision to skip.
+                    config.attributes[DATABASE_AHEAD] = unknown
+                    return
             context.run_migrations()
 
 

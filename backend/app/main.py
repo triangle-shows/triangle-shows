@@ -113,15 +113,30 @@ logger = logging.getLogger(__name__)
 
 # --- Startup helpers ---
 
-def _run_migrations():
-    """Run alembic upgrade head synchronously (called via asyncio.to_thread)."""
+def _run_migrations() -> list[str]:
+    """Run alembic upgrade head synchronously (called via asyncio.to_thread).
+
+    Returns the database revisions this code does not know, which is empty unless the
+    database is ahead of the code. That happens after a rollback: a newer release has
+    migrated the database, and this older code is running against it. Alembic cannot
+    upgrade from a revision it has no script for, and used to raise here, which stopped
+    every instance of the rolled-back revision from starting. Now the upgrade is skipped
+    with a warning instead, and the app starts on the newer schema.
+
+    That is safe only when the newer migrations were additive (new tables, nullable or
+    defaulted columns), which .github/CONTRIBUTING.md asks of every migration. Any other
+    migration failure still raises and stops startup, as it should.
+    """
     from alembic import command
     from alembic.config import Config
 
     # alembic.ini lives one directory above this file (i.e. /app/alembic.ini in Docker)
     ini_path = Path(__file__).parent.parent / "alembic.ini"
     cfg = Config(str(ini_path))
+    # Names match SKIP_IF_DATABASE_AHEAD and DATABASE_AHEAD in alembic/env.py.
+    cfg.attributes["skip_if_database_ahead"] = True
     command.upgrade(cfg, "head")
+    return list(cfg.attributes.get("database_ahead_of_code") or [])
 
 
 async def _startup_scrape():
@@ -158,7 +173,7 @@ async def lifespan(app: FastAPI):
     notify.log_state()
 
     # Apply any pending Alembic migrations — creates tables on fresh DBs, updates schema on existing ones
-    await asyncio.to_thread(_run_migrations)
+    database_ahead = await asyncio.to_thread(_run_migrations)
     # Re-apply logging after migrations. alembic/env.py declines to reconfigure logging
     # when the app has already done so, but Alembic is exactly the "dependency that
     # installs a handler lazily" this function's own docstring warns about, and calling it
@@ -166,7 +181,17 @@ async def lifespan(app: FastAPI):
     # it means log visibility and credential redaction do not both hinge on that single
     # check in env.py staying correct.
     configure_logging()
-    logger.info("Migrations applied")
+    if database_ahead:
+        logger.warning(
+            "Database is at revision %s, which this code does not know: it is ahead of "
+            "the code, most likely because traffic was rolled back to an older release. "
+            "Skipped migrations and starting on the newer schema. This is safe only if "
+            "the newer migrations were additive. Redeploy the newer release, or run "
+            "`alembic downgrade` with the newer code, to bring the two back in step.",
+            ", ".join(database_ahead),
+        )
+    else:
+        logger.info("Migrations applied")
 
     # Seed venues
     await seed_venues()
@@ -269,9 +294,61 @@ app.add_middleware(
 
 # --- Origin enforcement on /admin ---
 
+# Methods that never change anything, so the cross-site check below leaves them alone.
+SAFE_METHODS = {"GET", "HEAD"}
+
+
+def _admin_trusted_origins(request: Request) -> set[str]:
+    """Origins an admin write may come from.
+
+    The site's own origins, which are ALLOWED_ORIGINS above. Not the request's Host:
+    production sits behind a Cloudflare Worker that rewrites Host to the Cloud Run
+    hostname, while the browser's Origin stays the public domain it is on, and the site
+    answers on several domains. Comparing against Host would refuse the real admin.
+
+    Outside production the request's own origin is accepted as well, so local
+    development works on whatever host and port it runs on (127.0.0.1, a forwarded
+    port) rather than only on http://localhost:8000. There is no proxy there to
+    rewrite Host.
+    """
+    trusted = set(ALLOWED_ORIGINS)
+    if settings.APP_ENV != "production":
+        host = request.headers.get("host")
+        if host:
+            trusted.add(f"{request.url.scheme}://{host}")
+    return trusted
+
+
+def _cross_site_refusal(request: Request) -> Optional[str]:
+    """Why a state-changing /admin request is refused as coming from another site, or None.
+
+    Hardening that does not rely on the authenticating cookie's SameSite setting alone.
+    Browsers label every request: Sec-Fetch-Site says whether the page that sent it is
+    on the same origin, and Origin names that page's origin. The admin UI only ever
+    sends same-origin fetches (app/admin_ui.py uses relative paths), so a write marked
+    as anything else did not come from it.
+
+    A request carrying neither header is let through: that is a non-browser client
+    (curl, a script), which has no ambient browser cookies to misuse and still has to
+    authenticate like anyone else. Reads (GET, HEAD) are never refused.
+    """
+    if request.method in SAFE_METHODS:
+        return None
+
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None and fetch_site.lower() != "same-origin":
+        return f"Sec-Fetch-Site is {fetch_site!r}"
+
+    origin = request.headers.get("origin")
+    if origin is not None and origin.rstrip("/").lower() not in _admin_trusted_origins(request):
+        return f"Origin {origin!r} is not one of this site's"
+
+    return None
+
+
 @app.middleware("http")
 async def enforce_admin_access(request: Request, call_next):
-    """Require a valid Cloudflare Access token on /admin/*, when configured.
+    """Refuse cross-site admin writes, and require Cloudflare Access on /admin/* when configured.
 
     Guarding by path rather than inside the admin router is deliberate. The admin
     subsite arrives with a separate branch (PR #36); a path check protects those routes
@@ -284,6 +361,15 @@ async def enforce_admin_access(request: Request, call_next):
     """
     if not request.url.path.startswith("/admin"):
         return await call_next(request)
+
+    # Before the Access check, so it applies with the password login as well.
+    refusal = _cross_site_refusal(request)
+    if refusal:
+        logger.warning(f"[admin] refused {request.method} {request.url.path}: {refusal}")
+        return JSONResponse(
+            {"detail": "Admin changes must come from the admin pages on this site."},
+            status_code=403,
+        )
 
     if not tokens.cloudflare_access_configured():
         return await call_next(request)
