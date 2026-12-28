@@ -45,6 +45,30 @@ python tools/import_submissions.py
 python tools/import_submissions.py --dry-run
 ```
 
+## Data cleanup
+
+One-off scripts that delete rows from whichever database `DATABASE_URL` points at. Both are dry runs by default and only change anything with `--apply`; read the dry-run output first. To point one at production, see the header of each script.
+
+### `dedupe_past_events.py`
+Merges duplicate rows left in past dates by title edits before #51. Same venue, same date, one normalized title containing the other.
+
+```
+python tools/dedupe_past_events.py                                   # dry run, 2026-07-01 .. yesterday
+python tools/dedupe_past_events.py --start 2026-06-01 --end 2026-06-30
+python tools/dedupe_past_events.py --apply
+```
+
+### `remove_misdated_rhp_events.py`
+Removes the rows the RHP year-rollover bug stored a year early: January–May 2027 shows at Cat's Cradle, Cat's Cradle Back Room, Lincoln Theatre and Local 506, saved with 2026 dates. A row is deleted only when its event-page URL ties it to the show a year later (on the live listing, with the printed weekday matching, or as a stored 2027 row), it was first stored at least two days after its own date, and no admin flag or reference protects it. Anything short of that is listed as UNCERTAIN and never deleted.
+
+**Run it only after #137 is deployed and has scraped once.** The old scraper re-creates every deleted row on its next run, and `--apply` refuses while no 2027 rows exist for these venues.
+
+```
+python tools/remove_misdated_rhp_events.py                           # dry run
+python tools/remove_misdated_rhp_events.py --csv /tmp/misdated.csv   # also write the list
+python tools/remove_misdated_rhp_events.py --apply
+```
+
 ## Scraper Debugging
 
 These were written to diagnose scraper issues for specific venues. They're one-off scripts rather than maintained tools, but useful as references when building a new scraper.
