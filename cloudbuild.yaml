@@ -12,11 +12,13 @@
 #      gcloud secrets create triangle-shows-tm-api-key \
 #        --data-file=- <<< "your_ticketmaster_api_key"
 #
-#      # ntfy topic for new-submission notifications (backend/app/notify.py). Required:
-#      # the deploy step below references it, and fails if it does not exist. On ntfy.sh
-#      # the topic name is the only access control, so make it long and random:
-#      echo -n "https://ntfy.sh/ts-submissions-$(openssl rand -hex 12)" | \
-#        gcloud secrets create triangle-shows-ntfy-url --data-file=-
+#      # ntfy topic for new-submission notifications (backend/app/notify.py). Optional,
+#      # and OFF in this deployment: the deploy step below does not mount it. Create it
+#      # only when turning notifications back on (see the NTFY_URL lines in the deploy
+#      # step). On ntfy.sh the topic name is the only access control, so make it long
+#      # and random:
+#      #   echo -n "https://ntfy.sh/ts-submissions-$(openssl rand -hex 12)" | \
+#      #     gcloud secrets create triangle-shows-ntfy-url --data-file=-
 #
 #      # Admin password + session secret — NOT needed for this deployment. /admin
 #      # authenticates through Cloudflare Access (see the deploy step below). Create
@@ -46,7 +48,8 @@
 #      one. Granted per secret rather than project-wide, so it can read only these;
 #      that means every NEW secret mounted below needs its own line here, or the deploy
 #      fails with "permission denied on secret" (the live revision keeps serving).
-#      for SECRET in triangle-shows-db-url triangle-shows-tm-api-key triangle-shows-ntfy-url; do
+#      # Add triangle-shows-ntfy-url to this list when notifications are turned back on.
+#      for SECRET in triangle-shows-db-url triangle-shows-tm-api-key; do
 #        gcloud secrets add-iam-policy-binding $SECRET \
 #          --member="serviceAccount:$PROJECT_NUM-compute@developer.gserviceaccount.com" \
 #          --role="roles/secretmanager.secretAccessor"
@@ -155,12 +158,28 @@ steps:
       # - --update-secrets=ADMIN_PASSWORD=triangle-shows-admin-password:latest
       # - --update-secrets=SESSION_SECRET=triangle-shows-session-secret:latest
       #
-      # ntfy notifications for new show submissions (backend/app/notify.py): the full
-      # topic URL. A secret because on ntfy.sh the topic name is the only access control.
-      # The deploy fails if the secret is missing (step 2) or the runtime service account
-      # cannot read it (step 3). Comment it out to stop notifications; submissions are
-      # saved as normal either way.
-      - --update-secrets=NTFY_URL=triangle-shows-ntfy-url:latest
+      # ntfy notifications for new show submissions (backend/app/notify.py) — OFF for now.
+      # The secret triangle-shows-ntfy-url was never created, and mounting it failed every
+      # deploy from 2026-10-08 on ("Secret ... was not found"). With NTFY_URL unset the app
+      # boots normally, logs "no notifications (NTFY_URL is not set)", and submissions are
+      # saved as usual; only the push notification is skipped.
+      #
+      # --remove-secrets is needed as well as leaving the mount out: gcloud run deploy
+      # keeps settings already on the service, and the failed deploys may have left an
+      # NTFY_URL reference in the service spec, which would keep failing every new
+      # revision. gcloud allows --remove-secrets alongside --update-secrets (removals are
+      # applied first) and skips a key that is not there, so this is harmless once the
+      # reference is gone. Delete this line when notifications come back.
+      - --remove-secrets=NTFY_URL
+      #
+      # To turn notifications back on:
+      #   1. Create the secret (step 2 at the top of this file).
+      #   2. Let the runtime service account read it (step 3: add triangle-shows-ntfy-url
+      #      to the loop, or run its add-iam-policy-binding for just this secret).
+      #   3. Delete the --remove-secrets line above and uncomment the line below.
+      # The full topic URL is a secret because on ntfy.sh the topic name is the only
+      # access control.
+      # - --update-secrets=NTFY_URL=triangle-shows-ntfy-url:latest
       # Only for a server or reserved topic that requires an access token:
       # - --update-secrets=NTFY_TOKEN=triangle-shows-ntfy-token:latest
 
