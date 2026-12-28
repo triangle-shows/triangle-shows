@@ -28,6 +28,10 @@ function _buildEventRow(ev) {
   if (p.status === "sold_out")  badge = '<span class="badge badge-sold-out">Sold Out</span>';
   if (p.status === "cancelled") badge = '<span class="badge badge-cancelled">Cancelled</span>';
 
+  // supportActsLine() lives in filters.js, which loads first. It returns the support
+  // names alone, or "" for venues whose field holds genres or blurbs instead.
+  const supportLine = supportActsLine(p);
+
   const meta = [
     p.show_time ? `Show: ${_h(p.show_time)}` : null,
     p.price     ? _h(p.price)                 : null,
@@ -40,7 +44,7 @@ function _buildEventRow(ev) {
         <span class="modal-group-event-title">${_h(ev.title)}</span>
         ${badge}
       </div>
-      ${p.support_artists ? `<div class="modal-group-support">with ${_h(p.support_artists)}</div>` : ""}
+      ${supportLine ? `<div class="modal-group-support">${_h(supportLine)}</div>` : ""}
       ${meta ? `<div class="modal-group-meta">${meta}</div>` : ""}
       ${safeUrl ? `<a href="${_h(safeUrl)}" target="_blank" rel="noopener" class="btn-tickets btn-tickets-sm">Get Tickets</a>` : ""}
     </div>`;
@@ -136,9 +140,10 @@ function openModal(eventInfo) {
     ? `<div class="modal-age">${_h(props.age_restriction)}</div>`
     : "";
 
-  // Support
-  const supportHtml = props.support_artists
-    ? `<div class="modal-support">with ${_h(props.support_artists)}</div>`
+  // Support — shared with the list view, see supportActsLine() in filters.js.
+  const supportLine = supportActsLine(props);
+  const supportHtml = supportLine
+    ? `<div class="modal-support">${_h(supportLine)}</div>`
     : "";
 
   // Ticket button — only allow http/https URLs. That check constrains how the string

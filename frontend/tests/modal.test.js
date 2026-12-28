@@ -19,6 +19,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const MODAL_JS = path.join(__dirname, "..", "js", "modal.js");
+const FILTERS_JS = path.join(__dirname, "..", "js", "filters.js");
 
 // A stand-in for a DOM element, carrying just the surface modal.js touches.
 // `classList.addedClasses` records every class added, so a test can assert the script
@@ -33,6 +34,7 @@ function stubElement() {
       removedClasses,
       add(cls) { addedClasses.push(cls); },
       remove(cls) { removedClasses.push(cls); },
+      toggle() {},
     },
     addEventListener() {},
   };
@@ -53,9 +55,18 @@ function loadModal() {
       querySelectorAll: () => [],
       addEventListener() {},
     },
+    // filters.js is loaded first, as it is on the page: modal.js takes the support-act
+    // wording from its supportActsLine(). These stubs cover what filters.js touches at
+    // load time — a persisted toggle, and a venues fetch that is left pending.
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+    SITE_CONFIG: { city: null },
+    fetch: () => new Promise(() => {}),
+    setTimeout: () => 0,
+    clearTimeout() {},
   };
   vm.createContext(sandbox);
   // filename surfaces the real path in stack traces from inside the sandbox.
+  vm.runInContext(fs.readFileSync(FILTERS_JS, "utf8"), sandbox, { filename: FILTERS_JS });
   vm.runInContext(fs.readFileSync(MODAL_JS, "utf8"), sandbox, { filename: MODAL_JS });
   return { sandbox, elements };
 }
@@ -198,4 +209,44 @@ test("_h maps null and undefined to the empty string", () => {
 
   assert.equal(sandbox._h(null), "");
   assert.equal(sandbox._h(undefined), "");
+});
+
+// ── Support line ────────────────────────────────────────────────────────────
+
+test("openModal shows support names alone, dropping a stored 'w/'", () => {
+  const { sandbox, elements } = loadModal();
+  sandbox.openModal(singleEvent({ venue_slug: "stancyks", support_artists: "w/ Gray Young, Delver" }));
+  const html = elements["modal-content"].innerHTML;
+  assert.match(html, /<div class="modal-support">Gray Young, Delver<\/div>/);
+  assert.ok(!/with|w\//.test(html.match(/<div class="modal-support">[^<]*<\/div>/)[0]));
+});
+
+test("openModal leaves out The Pinhook's support line", () => {
+  const { sandbox, elements } = loadModal();
+  sandbox.openModal(singleEvent({ venue_slug: "the-pinhook", support_artists: "Loud math rock" }));
+  const html = elements["modal-content"].innerHTML;
+  assert.ok(!html.includes("modal-support"));
+  assert.ok(!html.includes("math rock"));
+});
+
+test("openModal escapes the support line and omits it when empty", () => {
+  const { sandbox, elements } = loadModal();
+  sandbox.openModal(singleEvent({ support_artists: "<b>Delver</b> & friends" }));
+  assert.match(elements["modal-content"].innerHTML, /<div class="modal-support">&lt;b&gt;Delver&lt;\/b&gt; &amp; friends<\/div>/);
+  for (const value of [null, "", "  ", "w/ "]) {
+    sandbox.openModal(singleEvent({ support_artists: value }));
+    assert.ok(!elements["modal-content"].innerHTML.includes("modal-support"), String(value));
+  }
+});
+
+test("_buildEventRow uses the same support line", () => {
+  const { sandbox } = loadModal();
+  assert.match(
+    sandbox._buildEventRow(groupRowEvent({ support_artists: "with Bobby Britt" })),
+    /<div class="modal-group-support">Bobby Britt<\/div>/
+  );
+  assert.ok(
+    !sandbox._buildEventRow(groupRowEvent({ venue_slug: "the-pinhook", support_artists: "hip hop" }))
+      .includes("modal-group-support")
+  );
 });

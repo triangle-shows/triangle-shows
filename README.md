@@ -22,7 +22,7 @@ Triangle Shows aggregates live music listings from 21+ venues across the Triangl
 | Sharp 9 Gallery | Durham |
 | Stancyks | Durham |
 | The Pinhook | Durham |
-| Cat's Cradle and Back Room | Chapel Hill-Carrboro |
+| Cat's Cradle, Back Room and 107 Brewer Lane | Chapel Hill-Carrboro |
 | Local 506 | Chapel Hill-Carrboro |
 | The Cave | Chapel Hill-Carrboro |
 | Haw River Ballroom | Saxapahaw |
@@ -133,18 +133,19 @@ Testing scripts are in `tools/` for debugging scrapers and development. Fair war
 
 ## Scraper map
 
-Each venue is handled by one scraper type. Last updated 2026-09-21 — may drift as venues are added.
+Each venue is handled by one scraper type. Last updated 2026-12-27 — may drift as venues are added.
 
 | Scraper | Venues |
 |---|---|
 | `ticketmaster` | Koka Booth Amphitheatre, Red Hat Amphitheater, DPAC, The Ritz |
-| `rhp_events` | Lincoln Theatre, Cat's Cradle, Cat's Cradle Back Room, Local 506, The Pinhook |
+| `rhp_events` | Lincoln Theatre, Cat's Cradle, Cat's Cradle Back Room, Cat's Cradle – 107 Brewer Lane, Local 506 |
 | `motorco` | Motorco Music Hall |
 | `eventprime` | Kings |
 | `tribe_events` | The Cave |
-| `venuepilot` | Haw River Ballroom, Rubies on Five Points, Stanczyks |
+| `venuepilot` | Haw River Ballroom, Rubies on Five Points, Stanczyks, The Pinhook |
 | `squarespace` | Neptune's Parlour, Boom Club |
-| `mec` | Shadowbox Studio, Slim's |
+| `mec` | Shadowbox Studio |
+| `arkon_bar_manager` | Slim's |
 | `tickpick_organizer` | Chapel of Bones |
 | `webflow_cms` | Pour House |
 | `instantseats` | Sharp 9 Gallery |

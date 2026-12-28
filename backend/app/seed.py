@@ -22,15 +22,17 @@ logger = logging.getLogger(__name__)
 # scraper_config passes venue-specific options (URL, filters, account IDs) to that scraper.
 # color is the hex used by the FullCalendar frontend to distinguish venues by city.
 #
-# Scraper → venue mapping (as of 2026-09-21 — update when venues are added/changed):
+# Scraper → venue mapping (as of 2026-12-27 — update when venues are added/changed):
 #   ticketmaster      Koka Booth Amphitheatre, Red Hat Amphitheater, DPAC, The Ritz
-#   rhp_events        Lincoln Theatre, Cat's Cradle, Cat's Cradle Back Room, Local 506, The Pinhook
+#   rhp_events        Lincoln Theatre, Cat's Cradle, Cat's Cradle Back Room,
+#                     Cat's Cradle – 107 Brewer Lane, Local 506
 #   motorco           Motorco Music Hall
 #   eventprime        Kings
 #   tribe_events      The Cave
-#   venuepilot        Haw River Ballroom, Rubies on Five Points, Stanczyks
+#   venuepilot        Haw River Ballroom, Rubies on Five Points, Stanczyks, The Pinhook
 #   squarespace       Neptune's Parlour, Boom Club
-#   mec               Shadowbox Studio, Slim's
+#   mec               Shadowbox Studio
+#   arkon_bar_manager Slim's
 #   tickpick_organizer Chapel of Bones
 #   webflow_cms       Pour House
 #   instantseats      Sharp 9 Gallery
@@ -102,7 +104,14 @@ VENUES = [
         "website": "https://catscradle.com/",
         "scraper_type": "rhp_events",
         # venue_filter/venue_filter_not split the shared events page into main room vs. back room
-        "scraper_config": {"url": "https://catscradle.com/events/", "venue_filter": "Cat's Cradle", "venue_filter_not": "Back Room"},
+        # Every Cradle room's label contains "Cat's Cradle", so the main room excludes its
+        # two siblings by name. A new Cradle room on the listing lands here until it is
+        # added to this list and given a row of its own.
+        "scraper_config": {
+            "url": "https://catscradle.com/events/",
+            "venue_filter": "Cat's Cradle",
+            "venue_filter_not": ["Back Room", "Brewer Lane"],
+        },
         "color": "#1e5c3c",  # emerald (Carrboro)
     },
     {
@@ -160,6 +169,27 @@ VENUES = [
         # Shares a page with the main Cat's Cradle; venue_filter isolates back-room shows
         "scraper_config": {"url": "https://catscradle.com/events/", "venue_filter": "Back Room"},
         "color": "#1f6b47",  # lighter emerald (Carrboro)
+    },
+    {
+        # The Cradle's second building, a separate address from the 300 E Main St club.
+        # The listing labels its shows "Cat's Cradle Presents at 107 Brewer Lane"; the
+        # first are in February 2027.
+        "name": "Cat's Cradle – 107 Brewer Lane",
+        "slug": "cats-cradle-brewer-lane",
+        "city": "Chapel Hill-Carrboro",
+        # No official capacity yet. 1,100 appears only on JamBase, so it is left empty,
+        # and size_category matches the main room until a real figure is published.
+        "capacity": None,
+        "size_category": "medium",
+        "website": "https://catscradle.com/venue/cats-cradle-presents-at-107-brewer-lane/",
+        "scraper_type": "rhp_events",
+        # Shares the main Cradle's listing page; the card's venue label picks these out.
+        "scraper_config": {"url": "https://catscradle.com/events/", "venue_filter": "Brewer Lane"},
+        # Same emerald hue as the other two Cradle rooms (152 degrees), darker, so the
+        # three read as one family the way the city colouring intends. Staying on an
+        # existing hue leaves the palette's free gaps for future venues (see
+        # test_venue_colors). 9.8:1 against white.
+        "color": "#154d33",  # deep emerald (Carrboro)
     },
     {
         "name": "The Cave",
@@ -274,7 +304,7 @@ VENUES = [
         "capacity": 200,
         "size_category": "small",
         "website": "https://slimsdivebar.com/",
-        "scraper_type": "mec",
+        "scraper_type": "arkon_bar_manager",
         "scraper_config": {"url": "https://slimsdivebar.com/music-and-events/"},
         "color": "#4a3a6a",  # deep plum (Raleigh)
     },
