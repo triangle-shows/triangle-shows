@@ -129,7 +129,9 @@ git log origin/prod..origin/main --oneline
 ```
 
 Rolling back is `git checkout <tag>` — which is most of the reason the tags are worth
-having.
+having. If anything shipped since that tag included a migration, read **Rollback and the
+database** under **Database & migrations** first: it only works for additive migrations,
+and only back to a release that can start on a database ahead of it.
 
 ## Triage bot
 
@@ -188,7 +190,11 @@ What this means in practice:
 
 Because there is no separate staging copy of the data, a migration proves itself against real data only at deploy time. So:
 
-- **Write backward-compatible ("expand") migrations.** Add columns as nullable or with a default; don't drop/rename in the same change that ships the code depending on it. That keeps a Cloud Run rollback safe — old code simply ignores new columns, and the DB stays at the newer Alembic revision (only an explicit `alembic downgrade` removes anything).
+- **Write backward-compatible ("expand") migrations.** Add tables, and add columns as nullable or with a default; don't drop/rename in the same change that ships the code depending on it. That is what lets older code run against the newer schema after a rollback (see below).
+- **Rollback and the database.** Rolling Cloud Run back to an older release leaves the database at the newer Alembic revision, which the older code has no script for. At startup the app notices this, logs a warning (`Database is at revision … which this code does not know`), skips migrations, and starts on the newer schema; nothing is removed unless someone runs `alembic downgrade`. Any other migration failure still stops startup. What to know:
+  - **It is safe only for additive migrations.** Old code ignores a new table or a nullable column. It breaks on a dropped or renamed column, a new `NOT NULL` column without a default (its inserts fail), or changed data it doesn't expect. For a migration like that, a rollback has to start with `alembic downgrade <old revision>`, run **with the newer code** (only it has the script to downgrade), and that drops whatever the migration added.
+  - **It only works back to a release that has this check.** Releases before it run `alembic upgrade head` unconditionally, fail with `Can't locate revision`, and never start, so rolling back to one of them takes the whole site down. Don't roll back past the first release that contains it unless you downgrade the database first, with the newer code.
+  - The Alembic CLI does not skip: `alembic upgrade head` or `alembic downgrade` run from older code against a newer database still fails.
 - **Rehearse risky migrations on a Neon branch.** For anything beyond a simple additive change, create a Neon branch of the database (copy-on-write, cheap), point a local run at that branch's connection string, verify, then discard it. That gives you production-shaped data without risk — the DB-side equivalent of a feature branch.
 
 ## Useful commands

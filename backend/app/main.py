@@ -113,15 +113,30 @@ logger = logging.getLogger(__name__)
 
 # --- Startup helpers ---
 
-def _run_migrations():
-    """Run alembic upgrade head synchronously (called via asyncio.to_thread)."""
+def _run_migrations() -> list[str]:
+    """Run alembic upgrade head synchronously (called via asyncio.to_thread).
+
+    Returns the database revisions this code does not know, which is empty unless the
+    database is ahead of the code. That happens after a rollback: a newer release has
+    migrated the database, and this older code is running against it. Alembic cannot
+    upgrade from a revision it has no script for, and used to raise here, which stopped
+    every instance of the rolled-back revision from starting. Now the upgrade is skipped
+    with a warning instead, and the app starts on the newer schema.
+
+    That is safe only when the newer migrations were additive (new tables, nullable or
+    defaulted columns), which .github/CONTRIBUTING.md asks of every migration. Any other
+    migration failure still raises and stops startup, as it should.
+    """
     from alembic import command
     from alembic.config import Config
 
     # alembic.ini lives one directory above this file (i.e. /app/alembic.ini in Docker)
     ini_path = Path(__file__).parent.parent / "alembic.ini"
     cfg = Config(str(ini_path))
+    # Names match SKIP_IF_DATABASE_AHEAD and DATABASE_AHEAD in alembic/env.py.
+    cfg.attributes["skip_if_database_ahead"] = True
     command.upgrade(cfg, "head")
+    return list(cfg.attributes.get("database_ahead_of_code") or [])
 
 
 async def _startup_scrape():
@@ -158,7 +173,7 @@ async def lifespan(app: FastAPI):
     notify.log_state()
 
     # Apply any pending Alembic migrations — creates tables on fresh DBs, updates schema on existing ones
-    await asyncio.to_thread(_run_migrations)
+    database_ahead = await asyncio.to_thread(_run_migrations)
     # Re-apply logging after migrations. alembic/env.py declines to reconfigure logging
     # when the app has already done so, but Alembic is exactly the "dependency that
     # installs a handler lazily" this function's own docstring warns about, and calling it
@@ -166,7 +181,17 @@ async def lifespan(app: FastAPI):
     # it means log visibility and credential redaction do not both hinge on that single
     # check in env.py staying correct.
     configure_logging()
-    logger.info("Migrations applied")
+    if database_ahead:
+        logger.warning(
+            "Database is at revision %s, which this code does not know: it is ahead of "
+            "the code, most likely because traffic was rolled back to an older release. "
+            "Skipped migrations and starting on the newer schema. This is safe only if "
+            "the newer migrations were additive. Redeploy the newer release, or run "
+            "`alembic downgrade` with the newer code, to bring the two back in step.",
+            ", ".join(database_ahead),
+        )
+    else:
+        logger.info("Migrations applied")
 
     # Seed venues
     await seed_venues()
