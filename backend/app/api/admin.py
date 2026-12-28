@@ -36,6 +36,7 @@ from app.scrapers.manager import ScrapeManager, event_from_scraped
 from app.venue_colors import is_valid_hex, pick_venue_color
 from app.admin_ui import LOGIN_HTML, ADMIN_HTML
 from app import tokens
+from app import api_keys
 
 logger = logging.getLogger(__name__)
 
@@ -1861,3 +1862,161 @@ async def reject_submission(
     await session.commit()
     logger.info(f"[admin] {who} rejected submission {submission_id} from {sub.submitted_by}")
     return {"ok": True, "id": submission_id}
+
+
+# --- Partner API keys (#62) ---
+#
+# Keys for the few partners the owner has agreed to give access to GET /api/events and
+# GET /api/events/{id}. There is no sign-up: this is the only place a key is made. The
+# key itself is in exactly one response — the create call's — and is stored only as its
+# SHA-256 (see app.api_keys), so it cannot be shown again. A lost key is revoked and a
+# new one made.
+
+class ApiKeyCreateBody(BaseModel):
+    partner_name: str
+    contact: Optional[str] = None
+    note: Optional[str] = None
+    daily_limit: int = api_keys.DEFAULT_DAILY_LIMIT
+    minute_limit: int = api_keys.DEFAULT_MINUTE_LIMIT
+
+
+class ApiKeyLimitsBody(BaseModel):
+    daily_limit: int
+    minute_limit: int
+
+
+# Upper bounds that stop a typo (an extra zero or three) from effectively removing a
+# limit. Generous for any partner this programme has in mind.
+MAX_DAILY_LIMIT = 1_000_000
+MAX_MINUTE_LIMIT = 10_000
+
+
+def _check_limits(daily_limit: int, minute_limit: int) -> None:
+    if not 1 <= daily_limit <= MAX_DAILY_LIMIT:
+        raise HTTPException(status_code=400, detail=f"Daily limit must be between 1 and {MAX_DAILY_LIMIT:,}.")
+    if not 1 <= minute_limit <= MAX_MINUTE_LIMIT:
+        raise HTTPException(status_code=400, detail=f"Minute limit must be between 1 and {MAX_MINUTE_LIMIT:,}.")
+
+
+def _key_dict(row, today: int = 0, last_30: int = 0, last_used=None) -> dict:
+    """An ApiKey for the admin page. Never includes the hash."""
+    return {
+        "id": row.id,
+        "partner_name": row.partner_name,
+        "contact": row.contact,
+        "note": row.note,
+        "prefix": row.prefix,
+        "daily_limit": row.daily_limit,
+        "minute_limit": row.minute_limit,
+        "created_at": row.created_at.isoformat() if row.created_at else None,
+        "created_by": row.created_by,
+        "revoked_at": row.revoked_at.isoformat() if row.revoked_at else None,
+        "revoked_by": row.revoked_by,
+        "requests_today": int(today or 0),
+        "requests_30_days": int(last_30 or 0),
+        "last_used_at": last_used.isoformat() if last_used else None,
+    }
+
+
+@router.get("/api/keys", dependencies=[Depends(require_admin)])
+async def list_api_keys(session: AsyncSession = Depends(get_session)) -> dict:
+    """Every key ever issued, live first, with today's and the last 30 days' requests.
+
+    Days are UTC, the same days the daily limit counts. "Last 30 days" includes today.
+    Counts are accepted requests only; a request refused for a limit is not counted.
+    """
+    from datetime import timedelta
+    from app.models import ApiKey, ApiKeyUsage
+
+    today = datetime.utcnow().date()
+    since = today - timedelta(days=29)
+    usage = (
+        select(
+            ApiKeyUsage.key_id.label("key_id"),
+            func.sum(ApiKeyUsage.requests).filter(ApiKeyUsage.day == today).label("today"),
+            func.sum(ApiKeyUsage.requests).filter(ApiKeyUsage.day >= since).label("last_30"),
+            func.max(ApiKeyUsage.last_seen_at).label("last_used"),
+        )
+        .group_by(ApiKeyUsage.key_id)
+        .subquery()
+    )
+    rows = (await session.execute(
+        select(ApiKey, usage.c.today, usage.c.last_30, usage.c.last_used)
+        .outerjoin(usage, usage.c.key_id == ApiKey.id)
+        .order_by(ApiKey.revoked_at.is_not(None), ApiKey.created_at.desc(), ApiKey.id.desc())
+    )).all()
+    keys = [_key_dict(r[0], r[1], r[2], r[3]) for r in rows]
+    return {"keys": keys, "today": today.isoformat()}
+
+
+@router.post("/api/keys")
+async def create_api_key(
+    body: ApiKeyCreateBody,
+    who: str = Depends(require_admin),
+    session: AsyncSession = Depends(get_session),
+) -> JSONResponse:
+    """Make a key. The response is the only place the key will ever appear.
+
+    no-store, so neither the browser nor anything in between keeps a copy of it. Nothing
+    here logs it.
+    """
+    name = (body.partner_name or "").strip()
+    if not name:
+        raise HTTPException(status_code=400, detail="Partner name is required.")
+    if len(name) > 200:
+        raise HTTPException(status_code=400, detail="Partner name is too long (200 characters at most).")
+    _check_limits(body.daily_limit, body.minute_limit)
+    row, key = await api_keys.create_key(
+        session,
+        partner_name=name,
+        contact=(body.contact or "").strip()[:320] or None,
+        note=(body.note or "").strip() or None,
+        daily_limit=body.daily_limit,
+        minute_limit=body.minute_limit,
+        created_by=who,
+    )
+    logger.info(f"[keys] {who} created a key for {name} ({row.prefix}…)")
+    return JSONResponse(
+        {**_key_dict(row), "key": key},
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@router.post("/api/keys/{key_id}/revoke")
+async def revoke_api_key(
+    key_id: int,
+    who: str = Depends(require_admin),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Revoke a key. Takes effect on the partner's next request: keys are never cached."""
+    row = await api_keys.revoke_key(session, key_id, revoked_by=who)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Key not found")
+    logger.info(f"[keys] {who} revoked {row.partner_name}'s key ({row.prefix}…)")
+    return _key_dict(row)
+
+
+@router.post("/api/keys/{key_id}/limits")
+async def set_api_key_limits(
+    key_id: int,
+    body: ApiKeyLimitsBody,
+    who: str = Depends(require_admin),
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Change a key's limits. Takes effect on the partner's next request."""
+    from app.models import ApiKey
+
+    _check_limits(body.daily_limit, body.minute_limit)
+    row = await session.get(ApiKey, key_id)
+    if row is None:
+        raise HTTPException(status_code=404, detail="Key not found")
+    if row.revoked_at is not None:
+        raise HTTPException(status_code=400, detail="This key is revoked; make a new one instead.")
+    row.daily_limit = body.daily_limit
+    row.minute_limit = body.minute_limit
+    await session.commit()
+    logger.info(
+        f"[keys] {who} set {row.partner_name}'s key ({row.prefix}…) to "
+        f"{body.daily_limit}/day, {body.minute_limit}/min"
+    )
+    return _key_dict(row)

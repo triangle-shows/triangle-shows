@@ -166,6 +166,34 @@ ADMIN_HTML = """<!doctype html>
   #dupes .empty { border:1px solid #2a2a2e; border-radius:2px; background:#141417; }
   #err { color:#e0625f; font-size:0.75rem; margin:0 0 0.7rem; min-height:1em; }
   #ok { color:#7fd69a; font-size:0.75rem; margin:0 0 0.7rem; min-height:1em; }
+  /* --- Partner API keys (#62) --- */
+  #keys { border:1px solid #2a2a2e; border-radius:2px; background:#141417; padding:1rem; }
+  #keys h2 { font-size:0.72rem; text-transform:uppercase; letter-spacing:0.08em;
+             color:var(--accent); margin:0 0 0.2rem; }
+  #keys .hint { color:#8a8a8e; font-size:0.72rem; line-height:1.5; margin:0 0 0.9rem; max-width:76ch; }
+  #keys form { max-width:68ch; margin-bottom:1.2rem; }
+  #keys .actions { margin-top:0.8rem; }
+  #keys button.go { font-family:inherit; font-size:0.75rem; text-transform:uppercase;
+     letter-spacing:0.06em; padding:0.4rem 0.9rem; border:1px solid var(--accent);
+     background:var(--accent); color:#0e0e10; font-weight:700; cursor:pointer; border-radius:2px; }
+  #keys button.go:disabled { opacity:0.5; cursor:default; }
+  /* The one time a key is visible. Loud on purpose: it cannot be shown again. */
+  #newKey { border:1px solid var(--accent); background:#15201a; border-radius:2px;
+            padding:0.8rem; margin:0 0 1.2rem; max-width:76ch; }
+  #newKey.hidden { display:none; }
+  #newKey .kv { display:flex; gap:0.5rem; align-items:center; margin:0.5rem 0; }
+  #newKey code { flex:1; background:#0e0e10; border:1px solid #2a2a2e; padding:0.45rem 0.55rem;
+                 color:#e8e6e3; font-size:0.8rem; word-break:break-all; user-select:all; }
+  #newKey p { margin:0.3rem 0; color:#c8c6c3; line-height:1.5; }
+  #newKey .warn { font-weight:700; }
+  #newKey p code { background:none; border:none; padding:0; color:var(--accent); word-break:normal; white-space:nowrap; }
+  #keyTable td.num { text-align:right; white-space:nowrap; }
+  #keyTable tr.revoked td { color:#6a6a6e; }
+  #keyTable code { color:#c8c6c3; }
+  .b.revoked { background:#2a2a2e; color:#8a8a8e; }
+  .b.active { background:#1f3d2a; color:#7fd69a; }
+  #keyTable td.actions input { width:5.5rem; font-family:inherit; font-size:0.72rem; padding:0.2rem 0.3rem;
+      background:#17171a; border:1px solid #2a2a2e; color:#e8e6e3; border-radius:2px; }
   /* --- Manual event entry --- */
   #add { border:1px solid #2a2a2e; border-radius:2px; background:#141417; padding:1rem; max-width:68ch; }
   #add h2 { font-size:0.72rem; text-transform:uppercase; letter-spacing:0.08em;
@@ -278,6 +306,7 @@ ADMIN_HTML = """<!doctype html>
       <button class="fbtn on" data-v="queue" onclick="setView('queue')">review queue</button>
       <button class="fbtn" data-v="duplicates" onclick="setView('duplicates')">duplicates</button>
       <button class="fbtn" data-v="add" onclick="setView('add')">manually add events + venues<span id="pendingTab"></span></button>
+      <button class="fbtn" data-v="keys" onclick="setView('keys')">partner API keys</button>
     </div>
     <div class="controls" id="queueControls">
       <button class="fbtn on" data-f="non_live" onclick="setFilter('non_live')">non-live</button>
@@ -508,6 +537,54 @@ ADMIN_HTML = """<!doctype html>
       </form>
       <div id="venueList"></div>
       <div id="manualEventList"></div>
+    </div>
+    <div id="keys" class="hidden">
+      <h2>Partner API keys</h2>
+      <p class="hint">A key lets a partner read <b>GET /api/events</b> and
+      <b>GET /api/events/{id}</b>, which are closed to everyone else. It opens nothing
+      else, and nothing on the public site changes. Give keys only to partners you have
+      agreed terms with, and hand each one over privately (a 1Password share or a Signal
+      message, not a GitHub issue). The partner sends it in an
+      <b>Authorization: Bearer</b> header; a key put in a URL is refused.</p>
+      <p class="hint">A key is shown <b>once</b>, when you make it. Only a fingerprint is
+      stored, so a lost key can't be looked up: revoke it and make a new one. To rotate,
+      make a second key for the same partner, let them switch, then revoke the old one.
+      Revoking takes effect on their next request. Usage counts are per UTC day and
+      include only requests that were let through.</p>
+      <div id="newKey" class="hidden" role="alert"></div>
+      <form id="keyForm" onsubmit="createKey(event)">
+        <div class="grid">
+          <div class="f wide">
+            <label for="kName">partner <span class="req">*</span></label>
+            <input id="kName" type="text" required maxlength="200" placeholder="e.g. Durham Arts Weekly">
+          </div>
+          <div class="f wide">
+            <label for="kContact">contact</label>
+            <input id="kContact" type="text" maxlength="320" placeholder="who to reach about this key">
+          </div>
+          <div class="f">
+            <label for="kDaily">requests per day</label>
+            <input id="kDaily" type="number" min="1" step="1" value="5000" required>
+          </div>
+          <div class="f">
+            <label for="kMinute">requests per minute</label>
+            <input id="kMinute" type="number" min="1" step="1" value="60" required>
+            <span class="note">counted on each server, so a partner may briefly get up to twice this</span>
+          </div>
+          <div class="f wide">
+            <label for="kNote">note</label>
+            <textarea id="kNote" placeholder="what it's for, what was agreed"></textarea>
+          </div>
+        </div>
+        <div class="actions">
+          <button type="submit" class="go" id="kSubmit">make key</button>
+        </div>
+      </form>
+      <table id="keyTable">
+        <thead><tr><th>partner</th><th>key</th><th>status</th><th class="num">today</th>
+          <th class="num">30 days</th><th>limits</th><th>actions</th></tr></thead>
+        <tbody id="keyBody"></tbody>
+      </table>
     </div>
   </main>
 <script>
@@ -1528,6 +1605,10 @@ ADMIN_HTML = """<!doctype html>
 
   function setView(v) {
     state.view = v;
+    $('#keys').classList.toggle('hidden', v !== 'keys');
+    // A key on screen is cleared as soon as the admin leaves the tab: it must not sit in
+    // the page waiting to be seen by whoever looks next.
+    if (v !== 'keys') clearNewKey();
     document.querySelectorAll('.fbtn[data-v]').forEach((b) => b.classList.toggle('on', b.dataset.v === v));
     $('#queueControls').classList.toggle('hidden', v !== 'queue');
     $('#queueTable').classList.toggle('hidden', v !== 'queue');
@@ -1554,6 +1635,7 @@ ADMIN_HTML = """<!doctype html>
   async function reload() {
     try {
       if (state.view === 'duplicates') await loadDuplicates();
+      else if (state.view === 'keys') await loadKeys();
       // The add form is loaded, not reloaded: refetching venues on every action would
       // reset the dropdown mid-typing. loadVenues() is called explicitly after a write.
       else if (state.view === 'add') {
@@ -1561,6 +1643,126 @@ ADMIN_HTML = """<!doctype html>
         await loadManualLists();
       }
       else await load();
+    } catch (e) {
+      showError(e);
+    }
+  }
+
+  // --- Partner API keys (#62) ---
+  function fmtDay(iso) { return iso ? iso.slice(0, 10) : ''; }
+
+  function keyRow(k) {
+    const revoked = !!k.revoked_at;
+    const status = revoked
+      ? '<span class="b revoked">revoked</span><div class="sub">' + esc(fmtDay(k.revoked_at)) +
+        (k.revoked_by ? ' by ' + esc(k.revoked_by) : '') + '</div>'
+      : '<span class="b active">active</span>' +
+        (k.last_used_at ? '<div class="sub">last used ' + esc(fmtDay(k.last_used_at)) + '</div>' : '<div class="sub">never used</div>');
+    const limits = revoked
+      ? k.daily_limit + '/day · ' + k.minute_limit + '/min'
+      : '<input id="kd' + k.id + '" type="number" min="1" value="' + k.daily_limit + '" aria-label="requests per day"> /day<br>' +
+        '<input id="km' + k.id + '" type="number" min="1" value="' + k.minute_limit + '" aria-label="requests per minute"> /min';
+    const actions = revoked ? '' :
+      '<button onclick="saveLimits(' + k.id + ')">save limits</button>' +
+      '<button class="danger" onclick="revokeKey(' + k.id + ', ' + esc(JSON.stringify(k.partner_name)) + ', ' + esc(JSON.stringify(k.prefix)) + ')">revoke</button>';
+    return '<tr class="' + (revoked ? 'revoked' : '') + '">' +
+      '<td>' + esc(k.partner_name) +
+        (k.contact ? '<div class="sub">' + esc(k.contact) + '</div>' : '') +
+        (k.note ? '<div class="sub">' + esc(k.note) + '</div>' : '') +
+        '<div class="sub">made ' + esc(fmtDay(k.created_at)) + (k.created_by ? ' by ' + esc(k.created_by) : '') + '</div></td>' +
+      '<td><code>' + esc(k.prefix) + '…</code></td>' +
+      '<td>' + status + '</td>' +
+      '<td class="num">' + k.requests_today.toLocaleString() + '</td>' +
+      '<td class="num">' + k.requests_30_days.toLocaleString() + '</td>' +
+      '<td class="actions">' + limits + '</td>' +
+      '<td class="actions">' + actions + '</td></tr>';
+  }
+
+  async function loadKeys() {
+    const data = await api('/admin/api/keys');
+    $('#keyBody').innerHTML = data.keys.length
+      ? data.keys.map(keyRow).join('')
+      : '<tr><td colspan="7" class="empty">No keys yet.</td></tr>';
+  }
+
+  function clearNewKey() {
+    const box = $('#newKey');
+    if (!box) return;
+    box.innerHTML = '';
+    box.classList.add('hidden');
+  }
+
+  function showNewKey(k) {
+    const box = $('#newKey');
+    box.innerHTML =
+      '<p><b>Key for ' + esc(k.partner_name) + '</b></p>' +
+      '<div class="kv"><code id="newKeyValue">' + esc(k.key) + '</code>' +
+      '<button class="link" onclick="copyNewKey()" id="copyKeyBtn">copy</button></div>' +
+      '<p class="warn">Copy it now. It won’t be shown again, and leaving this tab clears it.</p>' +
+      '<p>Send it to the partner privately. They use it as <code>Authorization: Bearer &lt;key&gt;</code>.</p>' +
+      '<button class="link" onclick="clearNewKey()">done, hide it</button>';
+    box.classList.remove('hidden');
+  }
+
+  async function copyNewKey() {
+    const el = $('#newKeyValue');
+    if (!el) return;
+    try {
+      await navigator.clipboard.writeText(el.textContent);
+      $('#copyKeyBtn').textContent = 'copied';
+    } catch (_) {
+      // Clipboard access can be refused; the code is user-select:all, so a click selects it.
+      $('#copyKeyBtn').textContent = 'select and copy';
+    }
+  }
+
+  async function createKey(ev) {
+    ev.preventDefault();
+    $('#err').textContent = '';
+    $('#ok').textContent = '';
+    clearNewKey();
+    const btn = $('#kSubmit');
+    btn.disabled = true;
+    try {
+      const k = await api('/admin/api/keys', { method: 'POST', body: JSON.stringify({
+        partner_name: $('#kName').value.trim(),
+        contact: $('#kContact').value.trim() || null,
+        note: $('#kNote').value.trim() || null,
+        daily_limit: parseInt($('#kDaily').value, 10),
+        minute_limit: parseInt($('#kMinute').value, 10),
+      }) });
+      showNewKey(k);
+      $('#keyForm').reset();
+      await loadKeys();
+    } catch (e) {
+      showError(e);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  async function revokeKey(id, name, prefix) {
+    if (!confirm('Revoke ' + name + '’s key ' + prefix + '…? It stops working on their next request, and can’t be undone.')) return;
+    $('#err').textContent = '';
+    clearNewKey();
+    try {
+      await api('/admin/api/keys/' + id + '/revoke', { method: 'POST' });
+      $('#ok').textContent = 'Revoked ' + name + '’s key ' + prefix + '….';
+      await loadKeys();
+    } catch (e) {
+      showError(e);
+    }
+  }
+
+  async function saveLimits(id) {
+    $('#err').textContent = '';
+    try {
+      const k = await api('/admin/api/keys/' + id + '/limits', { method: 'POST', body: JSON.stringify({
+        daily_limit: parseInt($('#kd' + id).value, 10),
+        minute_limit: parseInt($('#km' + id).value, 10),
+      }) });
+      $('#ok').textContent = 'Limits saved for ' + k.partner_name + ': ' + k.daily_limit + '/day, ' + k.minute_limit + '/min.';
+      await loadKeys();
     } catch (e) {
       showError(e);
     }

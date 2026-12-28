@@ -47,6 +47,7 @@ Triangle Shows aggregates live music listings from 21+ venues across the Triangl
 - **Hide shows** — hide events cluttering your view; restore them any time
 - **Show proposals** — trusted contributors can propose a show (at a listed venue or a new one) at `/new-shows-form`, behind Cloudflare Access; an admin reviews, corrects and approves it on `/admin` before it reaches the calendar
 - **Calendar subscription** — add `https://triangle-shows.net/feeds/events.ics` to Apple Calendar, Google Calendar, or Outlook for live updates
+- **Partner API** — `GET /api/events` (search, filters, paging) and `GET /api/events/{id}` are open to a few partners with a key the owner issues by hand. There is no sign-up; [open an issue](https://github.com/triangle-shows/triangle-shows/issues) to ask. See [Partner API](docs/ARCHITECTURE.md#partner-api) for how keys work
 - **Color palettes** — 5 themes (Amber, Phosphor, Midnight, Wisteria, Durham) with light/dark modes
 - **Durham site** — [durm-shows.net](https://durm-shows.net) shows only Durham venues with the Durham Bulls palette. `durm.triangle-shows.net` still works and serves the same thing
 
@@ -166,7 +167,7 @@ The Ticketmaster Discovery API authenticates with a query parameter (`?apikey=`)
 | That same string is persisted to `scrape_logs.error_message` and returned in the per-venue result dict from `POST /api/scrape` | `manager.scrape_venue` redacts once, before all three uses |
 | `POST /api/scrape`'s catch-all also returns `detail=str(e)`, but on failures *outside* `scrape_venue` — session construction, a scraper import — that never pass through its redaction | `main.trigger_scrape` redacts independently, in its own `except` block |
 
-`backend/app/redaction.py::redact_credentials` is the shared helper. It is a **denylist** of parameter names and therefore never complete — a new scraper authenticating with an unlisted parameter needs an entry there and a case in the parametrized test in `backend/tests/test_redaction.py`, not a nearby entry that happens to look similar. Only the value is removed, so a redacted URL still says which venue was being fetched and with what paging.
+`backend/app/redaction.py::redact_credentials` is the shared helper. It is a **denylist** of parameter names and therefore never complete — a new scraper authenticating with an unlisted parameter needs an entry there and a case in the parametrized test in `backend/tests/test_redaction.py`, not a nearby entry that happens to look similar. Only the value is removed, so a redacted URL still says which venue was being fetched and with what paging. It also removes our own partner API keys (`tsk_…`) wherever they appear, matched by shape rather than by name.
 
 ---
 

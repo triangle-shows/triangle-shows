@@ -198,7 +198,7 @@ commit is live. That's what [`tools/wait_for_deploy.py`](../tools/wait_for_deplo
 | `ENABLE_SCHEDULER` | `false` | Scraping is driven externally by Cloud Scheduler, not in-process |
 | `ENABLE_STARTUP_SCRAPE` | `false` | See below — a detached task cannot work under this service's CPU allocation |
 | `LOG_LEVEL` | `INFO` | |
-| `PUBLIC_QUERY_API_ENABLED` | unset (`false`) | Closes `GET /api/events` and `GET /api/events/{id}` while API registration is designed (#62). The calendar feed and the iCal feed are unaffected — the site does not use the gated pair |
+| `PUBLIC_QUERY_API_ENABLED` | unset (`false`) | Keeps `GET /api/events` and `GET /api/events/{id}` closed to anyone without a partner key — see Partner API below. Leave it off: on, it opens the pair to everyone with no limits. The calendar feed and the iCal feed are unaffected — the site does not use the gated pair |
 | `DATABASE_URL` | secret `triangle-shows-db-url` | |
 | `TICKETMASTER_API_KEY` | secret `triangle-shows-tm-api-key` | |
 | `SCRAPE_ALLOWED_SERVICE_ACCOUNTS` | the scheduler's service account | Gates `POST /api/scrape` — see Origin gates |
@@ -272,6 +272,64 @@ Restricting Cloud Run ingress is *not* an alternative here. `internal-and-cloud-
 admits only Google's load balancer, and Cloudflare is not one — it reaches the origin over the
 public internet like any other client. Making that setting work would mean reintroducing the
 GCP HTTPS Load Balancer deleted during the Cloudflare migration, which is also why IAP is out.
+
+## Partner API
+
+`GET /api/events` and `GET /api/events/{id}` answer only a request carrying a partner key
+(#62). Keys go to a few partners the owner already knows. There is no sign-up, and keys are
+made only on the **partner API keys** tab in `/admin`. The rest of the site, including
+`/api/events/fullcalendar` and `/feeds/events.ics`, ignores keys and stays open.
+
+**A key does not protect the data.** `/api/events/fullcalendar` returns every event to
+anyone. A key gives a partner a nicer interface (search, filters, paging, single events) and
+gives us a record of who uses it and how much.
+
+**Issuing a key**
+
+1. On the **partner API keys** tab, enter the partner's name, a contact, and the limits:
+   requests per day (default 5,000) and per minute (default 60).
+2. Choose **make key**. The key is shown once. Copy it, and send it over a channel that
+   expires or can be deleted, such as a 1Password share or a Signal message. Don't use a
+   GitHub issue. Leaving the tab clears it from the page.
+3. The partner sends it as `Authorization: Bearer <key>` from their server.
+
+**Rotating:** make a second key for the same partner, let them switch, then revoke the old
+one. **Revoking** takes effect on the partner's next request. **Limits** can be changed on any
+live key and also take effect at once.
+
+**How it behaves**
+
+| Request | Answer |
+|---|---|
+| No `Authorization` header | 403, naming where to ask |
+| A key anywhere in the URL (any query parameter, or the path), or a parameter named `api_key`, `apikey`, `key`, `token` or `access_token` | 400, before routing, without the key being looked up or repeated in the response. URLs are written to Cloud Run's request log, which the app cannot redact, so treat such a key as exposed and replace it |
+| Unknown, malformed or revoked key | 401 |
+| Over the minute limit | 429 with `Retry-After` |
+| Over the daily limit | 429 with `Retry-After` set to UTC midnight |
+
+**How it is built** (`backend/app/api_keys.py`)
+
+- **Storage:** only the key's SHA-256 is stored (`api_keys.key_hash`), with a short display
+  prefix such as `tsk_Ab12Cd…` so keys can be told apart. A lost key cannot be recovered;
+  revoke it and make another.
+- **Revocation:** the key is looked up on every request with no cache, which is what makes
+  revocation immediate.
+- **Daily limit:** exact across instances. One conditional upsert into `api_key_usage` counts
+  the request and refuses it at the cap, in Postgres.
+- **Minute limit:** counted in memory on each instance. With `max-instances=2`, a partner can
+  briefly reach twice it. It's a guard against runaway loops, not a quota.
+- **Usage:** requests refused for a limit are not counted. Usage is per key per UTC day, and
+  the admin tab shows today and the last 30 days.
+- **Caching:** every response from the pair is `Cache-Control: private, no-store`,
+  whatever its status (refusals, 404s and validation errors included), so no Cloudflare
+  cache rule can hand one partner's response to someone else. A middleware sets it;
+  `/api/events/fullcalendar` is not affected.
+- **Logs:** the gate never logs the presented key. A limit hit logs the partner name and
+  display prefix. `redaction.py` also removes any key-shaped `tsk_…` string from every log
+  line as a backstop.
+
+If Cloudflare bot detection or a rate-limiting rule is ever applied to `/api/*`, exclude
+these two paths. Partner servers cannot solve a challenge, and the app already limits keys.
 
 ## Scheduled scraping
 
