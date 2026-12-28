@@ -300,3 +300,81 @@ def test_a_key_in_a_query_string_is_redacted_once():
     assert redact_credentials(f"GET /api/events?api_key={key} HTTP/1.1") == (
         "GET /api/events?api_key=<redacted> HTTP/1.1"
     )
+
+
+# --- Review follow-ups: a key anywhere in the URL (L2), no-store on every status (L3) ---
+
+class TestKeyAnywhereInTheUrl:
+    """Cloud Run's request log records the full URL, and the app cannot redact it, so a key
+    is refused wherever in the URL it appears, under any parameter name — and never echoed."""
+
+    @pytest.mark.parametrize("make_url", [
+        lambda k: f"/api/events?auth={k}",           # an unlisted parameter name
+        lambda k: f"/api/events?search={k}",         # a real parameter of the endpoint
+        lambda k: f"/api/events?{k}=1",              # the key as a parameter name
+        lambda k: f"/api/events?q=x%20{k}",          # inside a longer value
+        lambda k: f"/api/events/{k}",                # the path, which used to 422 with the key as `input`
+        lambda k: f"/api/events/{k}/",
+        lambda k: "/api/events/" + k.replace("_", "%5F"),  # %-encoded
+    ])
+    def test_refused_and_not_echoed(self, client, keys, make_url):
+        key = _add(keys)
+        response = client.get(make_url(key), headers=_auth(key))
+        assert response.status_code == 400
+        assert key not in response.text
+        assert key[4:20] not in response.text
+        assert response.headers["cache-control"] == "private, no-store"
+        assert keys.lookups == 0 and keys.used == {}
+
+    def test_a_short_tsk_word_is_not_a_key(self, client, keys):
+        """Only the full key shape is refused, so a search for "tsk_" itself still works."""
+        key = _add(keys)
+        response = client.get("/api/events?search=tsk_abc", headers=_auth(key))
+        assert response.status_code != 400
+
+    def test_the_calendar_feed_is_untouched(self, client, keys):
+        response = client.get("/api/events/fullcalendar?x=" + _add(keys))
+        assert response.status_code != 400
+        assert response.headers.get("cache-control") != "private, no-store"
+
+
+class TestNoStoreOnEveryStatus:
+    """The gate's header lives on the injected Response, which FastAPI drops when a later
+    error is raised. The middleware puts it on every response from the pair instead."""
+
+    def test_on_a_422_from_validation(self, client, keys):
+        response = client.get("/api/events?page=0", headers=_auth(_add(keys)))
+        assert response.status_code == 422
+        assert response.headers["cache-control"] == "private, no-store"
+
+    def test_on_a_malformed_id(self, client, keys):
+        response = client.get("/api/events/not-a-number", headers=_auth(_add(keys)))
+        assert response.status_code in (403, 422)
+        assert response.headers["cache-control"] == "private, no-store"
+
+    def test_on_an_exception_raised_by_the_handler(self, keys, monkeypatch):
+        """A 404 from the handler, like an unknown id with a valid key."""
+        from fastapi import HTTPException
+        from app.database import get_session
+
+        async def no_such_event():
+            class S:
+                async def execute(self, *a, **k):
+                    raise HTTPException(status_code=404, detail="Event not found")
+            yield S()
+
+        app.dependency_overrides[get_session] = no_such_event
+        try:
+            response = TestClient(app).get("/api/events/999", headers=_auth(_add(keys)))
+        finally:
+            app.dependency_overrides.pop(get_session, None)
+        assert response.status_code == 404
+        assert response.headers["cache-control"] == "private, no-store"
+
+    def test_the_paths_it_covers(self):
+        assert api_keys.is_query_api_path("/api/events")
+        assert api_keys.is_query_api_path("/api/events/")
+        assert api_keys.is_query_api_path("/api/events/12")
+        assert not api_keys.is_query_api_path("/api/events/fullcalendar")
+        assert not api_keys.is_query_api_path("/api/venues")
+        assert not api_keys.is_query_api_path("/api/eventsx")

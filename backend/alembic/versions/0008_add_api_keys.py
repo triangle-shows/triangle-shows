@@ -5,9 +5,17 @@ GET /api/events/{id}. api_keys holds one row per issued key (only its SHA-256 is
 stored); api_key_usage counts requests per key per UTC day and is also what enforces
 the daily cap.
 
-Additive and safe: two new tables nothing existing reads. A rollback to 0007 leaves
-them unread rather than broken, and with the old code the endpoints are simply closed
-again by PUBLIC_QUERY_API_ENABLED.
+Additive: two new tables that nothing existing reads, and no existing table is locked or
+changed.
+
+Rolling back is NOT just a matter of redeploying older code. The app runs
+`alembic upgrade head` on every boot, and code from before this migration does not know
+revision 0008, so against a database at 0008 it fails to start: the whole site, not only
+the partner API. A code-only rollback is safe only once the startup check that skips the
+upgrade when the database is ahead of the code is live (it is released separately, before
+this). Without that check, roll back by first running `alembic downgrade 0007` with
+*this* code, which drops both tables and so every issued key, and then redeploying the
+older code.
 Requires: A live PostgreSQL database at revision 0007.
 """
 
