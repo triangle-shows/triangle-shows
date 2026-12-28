@@ -302,7 +302,7 @@ live key and also take effect at once.
 | Request | Answer |
 |---|---|
 | No `Authorization` header | 403, naming where to ask |
-| A key in the URL (`api_key`, `apikey`, `key`, `token`, `access_token`) | 400, and the key is never looked up. URLs are written to Cloud Run's request log and the access log, so treat such a key as exposed and replace it |
+| A key anywhere in the URL (any query parameter, or the path), or a parameter named `api_key`, `apikey`, `key`, `token` or `access_token` | 400, before routing, without the key being looked up or repeated in the response. URLs are written to Cloud Run's request log, which the app cannot redact, so treat such a key as exposed and replace it |
 | Unknown, malformed or revoked key | 401 |
 | Over the minute limit | 429 with `Retry-After` |
 | Over the daily limit | 429 with `Retry-After` set to UTC midnight |
@@ -320,9 +320,10 @@ live key and also take effect at once.
   briefly reach twice it. It's a guard against runaway loops, not a quota.
 - **Usage:** requests refused for a limit are not counted. Usage is per key per UTC day, and
   the admin tab shows today and the last 30 days.
-- **Caching:** every response from the pair, including refusals, is
-  `Cache-Control: private, no-store`, so no Cloudflare cache rule can hand one partner's
-  response to someone else.
+- **Caching:** every response from the pair is `Cache-Control: private, no-store`,
+  whatever its status (refusals, 404s and validation errors included), so no Cloudflare
+  cache rule can hand one partner's response to someone else. A middleware sets it;
+  `/api/events/fullcalendar` is not affected.
 - **Logs:** the gate never logs the presented key. A limit hit logs the partner name and
   display prefix. `redaction.py` also removes any key-shaped `tsk_…` string from every log
   line as a backstop.
