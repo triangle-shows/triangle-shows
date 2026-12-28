@@ -294,9 +294,61 @@ app.add_middleware(
 
 # --- Origin enforcement on /admin ---
 
+# Methods that never change anything, so the cross-site check below leaves them alone.
+SAFE_METHODS = {"GET", "HEAD"}
+
+
+def _admin_trusted_origins(request: Request) -> set[str]:
+    """Origins an admin write may come from.
+
+    The site's own origins, which are ALLOWED_ORIGINS above. Not the request's Host:
+    production sits behind a Cloudflare Worker that rewrites Host to the Cloud Run
+    hostname, while the browser's Origin stays the public domain it is on, and the site
+    answers on several domains. Comparing against Host would refuse the real admin.
+
+    Outside production the request's own origin is accepted as well, so local
+    development works on whatever host and port it runs on (127.0.0.1, a forwarded
+    port) rather than only on http://localhost:8000. There is no proxy there to
+    rewrite Host.
+    """
+    trusted = set(ALLOWED_ORIGINS)
+    if settings.APP_ENV != "production":
+        host = request.headers.get("host")
+        if host:
+            trusted.add(f"{request.url.scheme}://{host}")
+    return trusted
+
+
+def _cross_site_refusal(request: Request) -> Optional[str]:
+    """Why a state-changing /admin request is refused as coming from another site, or None.
+
+    Hardening that does not rely on the authenticating cookie's SameSite setting alone.
+    Browsers label every request: Sec-Fetch-Site says whether the page that sent it is
+    on the same origin, and Origin names that page's origin. The admin UI only ever
+    sends same-origin fetches (app/admin_ui.py uses relative paths), so a write marked
+    as anything else did not come from it.
+
+    A request carrying neither header is let through: that is a non-browser client
+    (curl, a script), which has no ambient browser cookies to misuse and still has to
+    authenticate like anyone else. Reads (GET, HEAD) are never refused.
+    """
+    if request.method in SAFE_METHODS:
+        return None
+
+    fetch_site = request.headers.get("sec-fetch-site")
+    if fetch_site is not None and fetch_site.lower() != "same-origin":
+        return f"Sec-Fetch-Site is {fetch_site!r}"
+
+    origin = request.headers.get("origin")
+    if origin is not None and origin.rstrip("/").lower() not in _admin_trusted_origins(request):
+        return f"Origin {origin!r} is not one of this site's"
+
+    return None
+
+
 @app.middleware("http")
 async def enforce_admin_access(request: Request, call_next):
-    """Require a valid Cloudflare Access token on /admin/*, when configured.
+    """Refuse cross-site admin writes, and require Cloudflare Access on /admin/* when configured.
 
     Guarding by path rather than inside the admin router is deliberate. The admin
     subsite arrives with a separate branch (PR #36); a path check protects those routes
@@ -309,6 +361,15 @@ async def enforce_admin_access(request: Request, call_next):
     """
     if not request.url.path.startswith("/admin"):
         return await call_next(request)
+
+    # Before the Access check, so it applies with the password login as well.
+    refusal = _cross_site_refusal(request)
+    if refusal:
+        logger.warning(f"[admin] refused {request.method} {request.url.path}: {refusal}")
+        return JSONResponse(
+            {"detail": "Admin changes must come from the admin pages on this site."},
+            status_code=403,
+        )
 
     if not tokens.cloudflare_access_configured():
         return await call_next(request)
