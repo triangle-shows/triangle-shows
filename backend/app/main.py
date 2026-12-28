@@ -428,6 +428,11 @@ async def enforce_submit_access(request: Request, call_next):
     request.state.submit_email = tokens.access_identity(claims)
     return await call_next(request)
 
+# --- Partner API: no key in URLs, no caching (see app.api_keys.query_api_middleware) ---
+from app import api_keys  # noqa: E402
+
+app.middleware("http")(api_keys.query_api_middleware)
+
 # --- Route registration ---
 
 # API routes

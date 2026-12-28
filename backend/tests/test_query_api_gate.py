@@ -1,4 +1,4 @@
-"""The queryable read endpoints are closed while a registration process is designed (#62).
+"""The queryable read endpoints are closed to anyone without a partner API key (#62).
 
 `GET /api/events` and `GET /api/events/{id}` let a caller interrogate the dataset — search
 it, filter by genre or status, page through it, address a row by id. `GET
@@ -74,9 +74,8 @@ class TestTheSitesOwnEndpointsAreUntouched:
 
 
 class TestItIsReversible:
-    """The point of a flag rather than deleted routes. #62 reopens these behind a key, and
-    that should be a configuration change plus an auth check — not rebuilding handlers,
-    schemas and tests that were removed."""
+    """The flag still opens the pair to everyone if it is ever turned on. Partner keys
+    (test_api_keys.py) open it per key whatever the flag says."""
 
     def test_the_flag_reopens_them(self, client, monkeypatch):
         monkeypatch.setattr(settings, "PUBLIC_QUERY_API_ENABLED", True)

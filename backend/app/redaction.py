@@ -59,6 +59,15 @@ _CREDENTIAL_QUERY_RE = re.compile(
 )
 
 
+# Our own partner API keys (app.api_keys), wherever they appear — a header echoed into an
+# exception, a key pasted into a URL, a stray debug line. Matched by shape rather than by
+# parameter name, because a key is a credential however it is labelled. The 16-character
+# floor leaves the short display prefix (``tsk_`` plus six characters) readable, so a log
+# line can still say which key hit a limit.
+_PARTNER_KEY_MARK = "tsk_"
+_PARTNER_KEY_RE = re.compile(r"(?<![\w-])tsk_[A-Za-z0-9_-]{16,}")
+
+
 def redact_credentials(text):
     """Replace credential query-parameter values in `text`, leaving everything else intact.
 
@@ -84,9 +93,13 @@ def redact_credentials(text):
     # 50ns per character and retries at every position. This now runs over every line
     # every handler in the process renders, tracebacks included; the miss case is the
     # overwhelmingly common one.
-    if "=" not in text:
-        return text
-    return _CREDENTIAL_QUERY_RE.sub(rf"\g<1>{REDACTED}", text)
+    if "=" in text:
+        text = _CREDENTIAL_QUERY_RE.sub(rf"\g<1>{REDACTED}", text)
+    # After the query pass, so `api_key=tsk_...` reads `api_key=<redacted>` rather than
+    # being redacted twice; this pass catches a key anywhere else.
+    if _PARTNER_KEY_MARK in text:
+        text = _PARTNER_KEY_RE.sub(rf"{_PARTNER_KEY_MARK}{REDACTED}", text)
+    return text
 
 
 def describe_exception(exc):

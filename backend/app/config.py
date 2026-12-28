@@ -27,17 +27,14 @@ class Settings(BaseSettings):
 
     # --- Public query API (issue #62) ---
     # Whether the queryable read endpoints — GET /api/events and GET /api/events/{id} —
-    # answer for anyone. Closed by default while a registration process is designed.
-    #
-    # A flag rather than deleted routes, because this is a policy decision that is meant to
-    # be reversed: when #62 lands, the endpoints come back gated by a key instead of by
-    # this. Deleting them would mean rebuilding the handlers, the schemas and their tests
-    # to reopen something that was only ever meant to be paused.
+    # answer for anyone *without* a key. Off by default, and meant to stay off: known
+    # partners reach these endpoints with a key the owner issues in /admin (see
+    # app.api_keys), which works whatever this is set to. Turning it on would open the
+    # pair to everyone, with no limits.
     #
     # Closing these does not stop bulk collection, and should not be mistaken for it.
     # /api/events/fullcalendar is what the site itself loads, unauthenticated and with no
-    # date bound, so the full dataset stays one request away — see the issue for why the
-    # payload split is the change that would actually raise the cost.
+    # date bound, so the full dataset stays one request away.
     PUBLIC_QUERY_API_ENABLED: bool = False
 
     # --- Origin enforcement (see app.tokens) ---
