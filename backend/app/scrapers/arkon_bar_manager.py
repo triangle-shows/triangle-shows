@@ -1,9 +1,23 @@
-"""Scraper for the Arkon Bar Manager WordPress calendar used by Slim's."""
+"""Scraper for the Arkon Bar Manager WordPress calendar used by Slim's.
+
+Repeating nights are left out. The calendar lists every weekly and monthly bar night
+(industry night, the live jam, karaoke, card games) for years ahead, which on 2026-12-28
+was 836 of Slim's 880 upcoming listings, running to July 2034. The venue's software marks
+each of those with an `occ` query parameter naming the occurrence date
+(`/music-and-events/industry-night/?occ=2026-12-28`), and leaves it off one-off shows
+(`/music-and-events/bold-cab/`). That marker, not a list of names, is what decides: a new
+repeating night drops out without a code change, and a one-off that happens to share a
+name with a bar night stays in.
+
+What gets skipped is logged once per scrape, by name and count, so a real run of shows
+that the venue happened to set up as a repeating event can still be spotted.
+"""
 
 import asyncio
 import logging
+from collections import Counter
 from datetime import date
-from urllib.parse import urljoin
+from urllib.parse import parse_qs, urljoin, urlsplit
 
 import httpx
 from bs4 import BeautifulSoup
@@ -14,13 +28,35 @@ from app.scrapers.html_text import clean_html_text
 
 logger = logging.getLogger(__name__)
 
+# The query parameter Arkon Bar Manager puts on every occurrence of a repeating event.
+REPEAT_QUERY_PARAM = "occ"
+
+
+def is_repeat_listing(url: str | None) -> bool:
+    """True when an event link carries the `occ` parameter of a repeating event.
+
+    Parsed rather than substring-matched, so a path or another parameter that merely
+    contains the letters "occ" (`/soccer-watch-party/`, `?location=...`) is not caught.
+    A blank value still counts: the parameter's presence is the marker.
+    """
+    if not url:
+        return False
+    return REPEAT_QUERY_PARAM in parse_qs(urlsplit(url).query, keep_blank_values=True)
+
 
 class ArkonBarManagerScraper(BaseScraper):
     """Parse the initial ABM calendar and follow its cursor-based pagination."""
 
-    # Slim's currently needs more than 20 AJAX requests to exhaust its archive.
-    # Keep a generous guard against a broken endpoint, but never treat hitting the
-    # guard as a successful (and silently incomplete) scrape.
+    # Events asked for per AJAX request. The calendar's own button asks for 10
+    # (data-more); the endpoint answered a request for 100 with 50 on 2026-12-28, so 50 is
+    # its cap. Asking for more cuts Slim's ~880 listings from ~88 paced requests to ~18
+    # without changing what is fetched: pagination still runs until the endpoint says
+    # has_more is false. If the venue lowers the cap, the scrape just takes more pages.
+    PAGE_SIZE = 50
+
+    # A generous guard against a broken endpoint (5,000 listings at PAGE_SIZE, 1,000 even
+    # if the cap falls back to 10). Hitting it is a failed scrape, never a silently
+    # incomplete one.
     MAX_PAGES = 100
     MAX_RATE_LIMIT_RETRIES = 3
     PAGE_DELAY_SECONDS = 0.5
@@ -43,7 +79,6 @@ class ArkonBarManagerScraper(BaseScraper):
             events = self._parse_events(calendar, url)
             ajax_url = calendar.get("data-ajax", "")
             cursor = calendar.get("data-cursor", "")
-            count = calendar.get("data-more", "10")
             last_month = calendar.get("data-last-month", "")
             category = calendar.get("data-category", "")
 
@@ -56,7 +91,7 @@ class ArkonBarManagerScraper(BaseScraper):
                     {
                         "action": "abm_load_events",
                         "cursor": cursor,
-                        "count": count,
+                        "count": str(self.PAGE_SIZE),
                         "last_month": last_month,
                         "category": category,
                     },
@@ -84,9 +119,35 @@ class ArkonBarManagerScraper(BaseScraper):
                     f"{self.MAX_PAGES}-page safety limit"
                 )
 
-        unique = {event.hash: event for event in events}
-        logger.info("[ABM] Found %s events for %s", len(unique), self.venue_slug)
-        return list(unique.values())
+        # Split before deduplicating. The dedup key is venue, date and title, so a
+        # one-off that shares a bar night's name and date would otherwise be at the mercy
+        # of whichever of the two was parsed last.
+        repeats = {e.hash: e for e in events if is_repeat_listing(e.source_url)}
+        kept = list({e.hash: e for e in events if not is_repeat_listing(e.source_url)}.values())
+        skipped = Counter(event.name for event in repeats.values())
+        if skipped:
+            logger.info(
+                "[ABM] Skipped %s repeating listings for %s: %s",
+                sum(skipped.values()),
+                self.venue_slug,
+                "; ".join(f"{name} x{count}" for name, count in sorted(
+                    skipped.items(), key=lambda item: (-item[1], item[0])
+                )),
+            )
+        if repeats and not kept:
+            # Every listing on the calendar carried the repeat marker. Slim's books
+            # one-off shows most weeks, so that is far likelier to mean the venue's
+            # software started marking every link than that the calendar holds only bar
+            # nights. Failing keeps the stored calendar as it is and puts the run in
+            # scrape_logs as failed, where someone will look, instead of a quiet
+            # "0 found" success.
+            raise RuntimeError(
+                f"ABM calendar for {self.venue_slug} listed {len(repeats)} events and every "
+                f"one was a repeating listing ({REPEAT_QUERY_PARAM}=); refusing to report "
+                f"an empty calendar"
+            )
+        logger.info("[ABM] Found %s events for %s", len(kept), self.venue_slug)
+        return kept
 
     async def _fetch_page(self, client: httpx.AsyncClient, url: str, data: dict):
         """Pace pagination and retry a bounded number of rate-limited requests."""
