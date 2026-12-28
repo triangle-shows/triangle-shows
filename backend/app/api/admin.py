@@ -19,7 +19,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, Request, Query
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from itsdangerous import URLSafeTimedSerializer, BadSignature, SignatureExpired
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select, and_, or_, func, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -138,6 +138,24 @@ class LoginBody(BaseModel):
 
 
 class OverrideBody(BaseModel):
+    is_live_music: bool
+
+
+# The most event ids one bulk request may carry. Matches the default row cap on
+# GET /api/events, so "select all" on a full page fits in one request, while a stuck
+# script cannot hand the handler an unbounded IN list.
+MAX_BULK_IDS = 1000
+
+
+class BulkOverrideBody(BaseModel):
+    """Several events to mark live or non-live in one request.
+
+    A JSON body like every other admin write, so the browser must send
+    Content-Type: application/json, which a cross-site form cannot do without a CORS
+    preflight this app never grants. Together with the SameSite=Lax cookie that is the
+    same CSRF protection the single-event override has.
+    """
+    event_ids: list[int] = Field(min_length=1, max_length=MAX_BULK_IDS)
     is_live_music: bool
 
 
@@ -421,14 +439,61 @@ async def set_override(
     event = await session.get(Event, event_id)
     if not event:
         raise HTTPException(status_code=404, detail="Event not found")
-    event.is_live_music = body.is_live_music
+    _apply_manual_override(event, body.is_live_music, datetime.utcnow())
+    await session.commit()
+    return {"ok": True, "id": event_id, "is_live_music": body.is_live_music}
+
+
+def _apply_manual_override(event: Event, is_live_music: bool, now: datetime) -> None:
+    """What "mark live" / "mark non-live" does to one event.
+
+    Shared by the single and bulk endpoints so a bulk mark means exactly what the same
+    marks made one at a time would. is_manual_override is what makes it stick: the
+    classifier and reclassify_all skip such rows, so neither a series override nor a
+    later scrape can change the flag until the override is cleared.
+    """
+    event.is_live_music = is_live_music
     event.is_manual_override = True
     event.classification_reason = "manual"
     # Setting the flag by hand *is* the review, so approve it too rather than asking
     # the admin to confirm a decision they just made.
-    event.approved_at = datetime.utcnow()
+    event.approved_at = now
+
+
+@router.post("/api/events/bulk-override", dependencies=[Depends(require_admin)])
+async def bulk_override(
+    body: BulkOverrideBody,
+    session: AsyncSession = Depends(get_session),
+) -> dict:
+    """Mark several events live or non-live at once (#135).
+
+    Each event gets the same manual override the single endpoint sets; nothing here is
+    a series rule, so only the ids sent are touched.
+
+    Ids that no longer exist (deleted, or dropped by a scrape, since the page loaded) are
+    skipped and returned in `missing` rather than failing the whole request: the admin's
+    intent for the rest is unaffected, and the dashboard says which were skipped. The
+    rows that do exist are written in one commit, so a database failure applies none of
+    them rather than an arbitrary prefix.
+    """
+    wanted = list(dict.fromkeys(body.event_ids))  # de-duplicated, order kept
+    rows = (await session.execute(
+        select(Event).where(Event.id.in_(wanted))
+    )).scalars().all()
+    found = {e.id: e for e in rows}
+
+    now = datetime.utcnow()
+    for event in found.values():
+        _apply_manual_override(event, body.is_live_music, now)
     await session.commit()
-    return {"ok": True, "id": event_id, "is_live_music": body.is_live_music}
+
+    missing = [i for i in wanted if i not in found]
+    return {
+        "ok": True,
+        "is_live_music": body.is_live_music,
+        "updated": [i for i in wanted if i in found],
+        "missing": missing,
+    }
 
 
 @router.post("/api/events/{event_id}/clear-override", dependencies=[Depends(require_admin)])
