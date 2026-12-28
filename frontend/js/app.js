@@ -343,6 +343,11 @@ document.addEventListener("DOMContentLoaded", function () {
                       isSpotifyConnected() &&
                       eventMatchesSpotify(arg.event.title, props.artist);
       const titleText = (matched ? "♫ " : "") + arg.event.title + soldOut;
+      // Openers are shown in the list view only. A month tile is one line wide and
+      // already truncates the headliner, so there is no room for them there.
+      const isList = arg.view && arg.view.type.indexOf("list") === 0;
+      const supportHtml = isList && typeof supportActsHtml === "function"
+        ? supportActsHtml(props) : "";
 
       const html = `<div class="ev" style="--venue-color: ${props.venue_color || ''}">
         <button class="ev-heart${hearted ? " hearted" : ""}"
@@ -354,6 +359,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 aria-label="Hide this show"
                 tabindex="-1">✕</button>
         <span class="ev-title">${titleText}</span>
+        ${supportHtml}
         ${props.venue_name ? `<span class="ev-venue">${props.venue_name}</span>` : ""}
       </div>`;
 

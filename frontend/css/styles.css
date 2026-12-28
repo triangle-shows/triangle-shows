@@ -1477,9 +1477,27 @@ html[data-mode="light"] .modal-overlay {
 /* List view: allow title to wrap — full text is more useful here than truncation */
 .fc-list-event .ev-title { white-space: normal; }
 
+/* Support acts, list view only (app.js leaves them out of month tiles). Sits between
+   the title and the venue, in the venue line's size and ink so the headliner stays the
+   one thing that reads first, and italic, as the support line is in the event modal. Wraps
+   like the title: a long bill is the information someone searched for, so it is not
+   cut off. */
+.ev-support {
+  font-family: var(--font-data);
+  font-size: var(--fs-xs);
+  font-style: italic;
+  font-weight: 400;
+  letter-spacing: 0.015em;
+  line-height: 1.3;
+  color: color-mix(in srgb, var(--muted) 60%, var(--text));
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
 /* Light mode: list view needs dark text (events have no colored bg in list view) */
 html[data-mode="light"] .fc-list-event .ev-title { color: var(--text); }
 html[data-mode="light"] .fc-list-event .ev-venue { color: var(--muted); }
+html[data-mode="light"] .fc-list-event .ev-support { color: var(--muted); }
 /* The .ev-heart / .ev-hide light-mode overrides that were here are gone: they existed
    only to undo a hardcoded white base, and the base is now --muted, which is already
    palette- and mode-correct. */
