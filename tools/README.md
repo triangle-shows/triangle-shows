@@ -47,7 +47,7 @@ python tools/import_submissions.py --dry-run
 
 ## Data cleanup
 
-One-off scripts that delete rows from whichever database `DATABASE_URL` points at. Both are dry runs by default and only change anything with `--apply`; read the dry-run output first. To point one at production, see the header of each script.
+One-off scripts that delete rows from whichever database `DATABASE_URL` points at. All are dry runs by default and only change anything with `--apply`; read the dry-run output first. To point one at production, see the header of each script.
 
 ### `dedupe_past_events.py`
 Merges duplicate rows left in past dates by title edits before #51. Same venue, same date, one normalized title containing the other.
@@ -67,6 +67,17 @@ Removes the rows the RHP year-rollover bug stored a year early: January–May 20
 python tools/remove_misdated_rhp_events.py                           # dry run
 python tools/remove_misdated_rhp_events.py --csv /tmp/misdated.csv   # also write the list
 python tools/remove_misdated_rhp_events.py --apply
+```
+
+### `remove_slims_repeating_events.py`
+Removes the upcoming repeating bar nights (industry night, the live jam, karaoke and so on) stored for Slim's before the scraper started skipping them. Reconcile cannot do it: it only looks as far ahead as the last one-off show, and inside that window the repeats are more than half the rows, which trips its safety valve. Selects `slims` rows from the `arkon_bar_manager` scraper, dated today or later, whose `source_url` has an `occ` query parameter. Rows an admin added, flagged, approved, overrode or linked are listed as KEPT and never deleted.
+
+**Run it only after the filtered scraper is deployed and one Slim's scrape has succeeded.** The old scraper re-creates every deleted row; `--apply` refuses while the last successful Slim's scrape still rewrote the repeat rows (their `updated_at` is after that scrape started).
+
+```
+python tools/remove_slims_repeating_events.py                                # dry run
+python tools/remove_slims_repeating_events.py --csv /tmp/slims-repeats.csv   # also write the list
+python tools/remove_slims_repeating_events.py --apply
 ```
 
 ## Scraper Debugging
